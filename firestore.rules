@@ -1,0 +1,132 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection users (ID: userId matching auth.uid) -> fields: userId, fullName, email, registrationDate, optional createdAt, updatedAt
+// Collection search_history (ID: auto-id) -> fields: ownerId, startLocation, destination, searchDate, predictionDate, selectedRoute, optional createdAt
+// Collection predictions (ID: auto-id) -> fields: ownerId, startLocation, destination, coordinates, predictedVehicleCount, predictedSpeed, congestionPercentage, congestionLevel, predictionDate, modelVersion, optional forecast15Days, optional createdAt
+// Collection reports (ID: auto-id) -> fields: ownerId, reportName, generationDate, reportReference, startLocation, destination, optional createdAt
+// Access Matrix: All collections are strictly single-user private. Owner can get, list, create, update, delete their own records only.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() <= 320 && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['userId', 'fullName', 'email', 'registrationDate'])
+        && data.keys().hasOnly(['userId', 'fullName', 'email', 'registrationDate', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() <= 128
+        && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 100
+        && isValidEmail(data.email)
+        && data.registrationDate is string && data.registrationDate.size() <= 50
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 50));
+    }
+
+    function isValidSearchHistory(data) {
+      return data.keys().hasAll(['ownerId', 'startLocation', 'destination', 'searchDate', 'predictionDate'])
+        && data.keys().hasOnly(['ownerId', 'startLocation', 'destination', 'searchDate', 'predictionDate', 'selectedRoute', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.startLocation is string && data.startLocation.size() > 0 && data.startLocation.size() <= 256
+        && data.destination is string && data.destination.size() > 0 && data.destination.size() <= 256
+        && data.searchDate is string && data.searchDate.size() <= 50
+        && data.predictionDate is string && data.predictionDate.size() <= 50
+        && (!('selectedRoute' in data) || (data.selectedRoute is string && data.selectedRoute.size() <= 128))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50));
+    }
+
+    function isValidPrediction(data) {
+      return data.keys().hasAll(['ownerId', 'predictedVehicleCount', 'predictedSpeed', 'congestionPercentage', 'predictionDate', 'modelVersion'])
+        && data.keys().hasOnly(['ownerId', 'startLocation', 'destination', 'coordinates', 'predictedVehicleCount', 'predictedSpeed', 'congestionPercentage', 'congestionLevel', 'predictionDate', 'modelVersion', 'forecast15Days', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.predictedVehicleCount is number && data.predictedVehicleCount >= 0
+        && data.predictedSpeed is number && data.predictedSpeed >= 0
+        && data.congestionPercentage is number && data.congestionPercentage >= 0 && data.congestionPercentage <= 100
+        && data.predictionDate is string && data.predictionDate.size() <= 50
+        && data.modelVersion is string && data.modelVersion.size() <= 64
+        && (!('startLocation' in data) || (data.startLocation is string && data.startLocation.size() <= 256))
+        && (!('destination' in data) || (data.destination is string && data.destination.size() <= 256))
+        && (!('coordinates' in data) || (data.coordinates is string && data.coordinates.size() <= 512))
+        && (!('congestionLevel' in data) || (data.congestionLevel is string && data.congestionLevel.size() <= 32))
+        && (!('forecast15Days' in data) || (data.forecast15Days is list && data.forecast15Days.size() <= 20))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50));
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['ownerId', 'reportName', 'generationDate', 'reportReference'])
+        && data.keys().hasOnly(['ownerId', 'reportName', 'generationDate', 'reportReference', 'startLocation', 'destination', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.reportName is string && data.reportName.size() > 0 && data.reportName.size() <= 256
+        && data.generationDate is string && data.generationDate.size() <= 50
+        && data.reportReference is string && data.reportReference.size() <= 128
+        && (!('startLocation' in data) || (data.startLocation is string && data.startLocation.size() <= 256))
+        && (!('destination' in data) || (data.destination is string && data.destination.size() <= 256))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 50));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && request.resource.data.userId == userId
+        && (request.auth.token.email == null || request.resource.data.email == request.auth.token.email)
+        && isValidUser(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidUser(request.resource.data)
+        && areImmutableFieldsUnchanged(['userId', 'registrationDate', 'email', 'createdAt']);
+      allow delete: if isOwner(userId);
+    }
+
+    match /search_history/{historyId} {
+      allow get: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSearchHistory(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidSearchHistory(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'searchDate', 'createdAt']);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /predictions/{predictionId} {
+      allow get: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidPrediction(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidPrediction(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'predictionDate', 'modelVersion', 'createdAt']);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidReport(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidReport(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'generationDate', 'reportReference', 'createdAt']);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

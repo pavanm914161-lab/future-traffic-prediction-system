@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile record",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "User unique identifier matching auth UID",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User's full name",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "User's email address",
+          "maxLength": 128
+        },
+        "registrationDate": {
+          "type": "string",
+          "description": "ISO timestamp of registration date",
+          "maxLength": 50
+        }
+      },
+      "required": ["userId", "fullName", "email", "registrationDate"]
+    },
+    "SearchHistory": {
+      "title": "SearchHistory",
+      "description": "User search record",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner user UID",
+          "maxLength": 128
+        },
+        "startLocation": {
+          "type": "string",
+          "description": "Starting location address or coordinates",
+          "maxLength": 256
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination address or coordinates",
+          "maxLength": 256
+        },
+        "searchDate": {
+          "type": "string",
+          "description": "ISO timestamp when the search was executed",
+          "maxLength": 50
+        },
+        "predictionDate": {
+          "type": "string",
+          "description": "Target future date/time of the prediction",
+          "maxLength": 50
+        },
+        "selectedRoute": {
+          "type": "string",
+          "description": "Name or identifier of selected route",
+          "maxLength": 128
+        }
+      },
+      "required": ["ownerId", "startLocation", "destination", "searchDate", "predictionDate"]
+    },
+    "Prediction": {
+      "title": "Prediction",
+      "description": "Traffic prediction result",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner user UID",
+          "maxLength": 128
+        },
+        "startLocation": {
+          "type": "string",
+          "description": "Starting point label",
+          "maxLength": 256
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination point label",
+          "maxLength": 256
+        },
+        "coordinates": {
+          "type": "string",
+          "description": "JSON serialized coordinates [lat, lon] or polyline summary",
+          "maxLength": 512
+        },
+        "predictedVehicleCount": {
+          "type": "number",
+          "description": "Predicted vehicle count"
+        },
+        "predictedSpeed": {
+          "type": "number",
+          "description": "Predicted average speed in km/h"
+        },
+        "congestionPercentage": {
+          "type": "number",
+          "description": "Congestion percentage 0-100"
+        },
+        "congestionLevel": {
+          "type": "string",
+          "description": "Low, Moderate, Heavy, or Severe",
+          "maxLength": 32
+        },
+        "predictionDate": {
+          "type": "string",
+          "description": "Target prediction date/time ISO string",
+          "maxLength": 50
+        },
+        "modelVersion": {
+          "type": "string",
+          "description": "ML model version used for prediction",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "predictedVehicleCount", "predictedSpeed", "congestionPercentage", "predictionDate", "modelVersion"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Generated traffic analysis report reference",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner user UID",
+          "maxLength": 128
+        },
+        "reportName": {
+          "type": "string",
+          "description": "Title or filename of generated report",
+          "maxLength": 256
+        },
+        "generationDate": {
+          "type": "string",
+          "description": "ISO timestamp of report creation",
+          "maxLength": 50
+        },
+        "reportReference": {
+          "type": "string",
+          "description": "Unique report reference ID or token",
+          "maxLength": 128
+        },
+        "startLocation": {
+          "type": "string",
+          "description": "Start location of the report scope",
+          "maxLength": 256
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination of the report scope",
+          "maxLength": 256
+        }
+      },
+      "required": ["ownerId", "reportName", "generationDate", "reportReference"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profile documents keyed by Auth UID"
+    },
+    "/search_history/{historyId}": {
+      "schema": "SearchHistory",
+      "description": "User search history entries"
+    },
+    "/predictions/{predictionId}": {
+      "schema": "Prediction",
+      "description": "Saved traffic prediction results"
+    },
+    "/reports/{reportId}": {
+      "schema": "Report",
+      "description": "Generated report metadata and references"
+    }
+  }
+}

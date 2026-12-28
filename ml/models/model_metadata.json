@@ -1,0 +1,133 @@
+{
+  "model_version": "v1.4.0-hybrid-xgboost-rf",
+  "trained_date": "2026-12-28T08:21:39.276923",
+  "total_training_samples": 56064,
+  "total_test_samples": 14016,
+  "champion_model": "XGBoost",
+  "targets": [
+    "vehicle_count",
+    "average_speed_kmh",
+    "congestion_percentage"
+  ],
+  "evaluation_metrics": {
+    "RandomForest": {
+      "vehicle_count": {
+        "mae": 81.87,
+        "rmse": 135.957,
+        "r2": 0.9801
+      },
+      "average_speed_kmh": {
+        "mae": 3.263,
+        "rmse": 4.582,
+        "r2": 0.9675
+      },
+      "congestion_percentage": {
+        "mae": 3.114,
+        "rmse": 4.516,
+        "r2": 0.969
+      }
+    },
+    "XGBoost": {
+      "vehicle_count": {
+        "mae": 80.378,
+        "rmse": 132.672,
+        "r2": 0.9811
+      },
+      "average_speed_kmh": {
+        "mae": 2.725,
+        "rmse": 3.895,
+        "r2": 0.9765
+      },
+      "congestion_percentage": {
+        "mae": 2.736,
+        "rmse": 4.1,
+        "r2": 0.9744
+      }
+    }
+  },
+  "corridors": [
+    {
+      "corridor_id": "CORR_01",
+      "road_name": "Metro Interstate Express (I-94/I-90)",
+      "road_type": "Highway",
+      "road_capacity": 4500,
+      "free_flow_speed": 105.0
+    },
+    {
+      "corridor_id": "CORR_08",
+      "road_name": "North-South Beltway Loop 495",
+      "road_type": "Highway",
+      "road_capacity": 4000,
+      "free_flow_speed": 100.0
+    },
+    {
+      "corridor_id": "CORR_02",
+      "road_name": "Downtown Central Boulevard",
+      "road_type": "Urban Arterial",
+      "road_capacity": 2200,
+      "free_flow_speed": 60.0
+    },
+    {
+      "corridor_id": "CORR_07",
+      "road_name": "Grand Avenue Commercial Corridor",
+      "road_type": "Urban Arterial",
+      "road_capacity": 1900,
+      "free_flow_speed": 50.0
+    },
+    {
+      "corridor_id": "CORR_05",
+      "road_name": "Tech Corridor Ring Expressway",
+      "road_type": "Highway",
+      "road_capacity": 4200,
+      "free_flow_speed": 100.0
+    },
+    {
+      "corridor_id": "CORR_06",
+      "road_name": "Westside Riverway Parkway",
+      "road_type": "Arterial",
+      "road_capacity": 2500,
+      "free_flow_speed": 70.0
+    },
+    {
+      "corridor_id": "CORR_04",
+      "road_name": "Harbor Bay Coastal Highway",
+      "road_type": "Arterial",
+      "road_capacity": 2800,
+      "free_flow_speed": 75.0
+    },
+    {
+      "corridor_id": "CORR_03",
+      "road_name": "Airport Expressway Route 101",
+      "road_type": "Highway",
+      "road_capacity": 3800,
+      "free_flow_speed": 95.0
+    }
+  ],
+  "features": {
+    "categorical": [
+      "corridor_id",
+      "road_type",
+      "weather_condition"
+    ],
+    "numerical": [
+      "road_capacity",
+      "free_flow_speed",
+      "hour",
+      "day_of_week",
+      "day_of_month",
+      "month",
+      "is_weekend",
+      "is_holiday",
+      "temperature_c",
+      "precipitation_mm",
+      "sin_hour",
+      "cos_hour",
+      "sin_dow",
+      "cos_dow",
+      "sin_month",
+      "cos_month",
+      "is_morning_peak",
+      "is_evening_peak"
+    ]
+  }
+}
