@@ -27,6 +27,7 @@ interface InteractiveMapProps {
   destinationLabel?: string;
   selectedRouteId?: string | null;
   onSelectRoute?: (routeId: string) => void;
+  showCorridors?: boolean;
 }
 
 type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
@@ -99,7 +100,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   originLabel,
   destinationLabel,
   selectedRouteId,
-  onSelectRoute
+  onSelectRoute,
+  showCorridors = true
 }) => {
   const { isDark } = useTheme();
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -109,6 +111,9 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
+
+  const showCorridorsRef = useRef<boolean>(showCorridors);
+  showCorridorsRef.current = showCorridors;
 
   const [internalSelectedRouteId, setInternalSelectedRouteId] = useState<string | null>(null);
   const effectiveSelectedRouteId =
@@ -149,8 +154,35 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     endpointMarkersRef.current = [];
   };
 
+  const removeCorridorsOverlay = (map: maplibregl.Map) => {
+    try {
+      if (map.getLayer('traffic-line-layer')) map.removeLayer('traffic-line-layer');
+      if (map.getLayer('traffic-glow-layer')) map.removeLayer('traffic-glow-layer');
+      if (map.getSource('traffic-corridors')) map.removeSource('traffic-corridors');
+    } catch {
+      // Style may be mid-transition
+    }
+  };
+
+  const clearRouteLayers = (map: maplibregl.Map) => {
+    try {
+      for (let i = 1; i <= 5; i++) {
+        if (map.getLayer(`route-line-${i}`)) map.removeLayer(`route-line-${i}`);
+        if (map.getLayer(`route-glow-${i}`)) map.removeLayer(`route-glow-${i}`);
+        if (map.getLayer(`route-casing-${i}`)) map.removeLayer(`route-casing-${i}`);
+        if (map.getSource(`route-source-${i}`)) map.removeSource(`route-source-${i}`);
+      }
+    } catch {
+      // Style may be mid-transition
+    }
+  };
+
   const addCorridorsOverlay = (map: maplibregl.Map) => {
     try {
+      if (!showCorridorsRef.current || activeRoutesRef.current.some(hasValidCoords)) {
+        removeCorridorsOverlay(map);
+        return;
+      }
       if (map.getSource('traffic-corridors')) return;
 
       const trafficCorridors = {
@@ -382,12 +414,20 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   const mapMountedRef = useRef<boolean>(false);
 
-  // Re-applies both corridor heat lines and active routes across ANY style switch
+  // Re-applies only the active searched routes (or background heat corridors when no route is active) across ANY style switch
   const applyStyleOverlays = (map: maplibregl.Map, fitBounds = false) => {
     if (!mapMountedRef.current) return;
-    addCorridorsOverlay(map);
-    if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
+    const hasActiveRoutes =
+      Array.isArray(activeRoutesRef.current) &&
+      activeRoutesRef.current.some(hasValidCoords);
+
+    if (hasActiveRoutes) {
+      removeCorridorsOverlay(map);
       renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds, forceReplace: false });
+    } else if (showCorridorsRef.current) {
+      addCorridorsOverlay(map);
+    } else {
+      removeCorridorsOverlay(map);
     }
   };
 
@@ -546,20 +586,31 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [isDark]);
 
-  // Handle Dynamic Route Rendering when activeRoutes or selectedRouteId changes
+  // Handle Dynamic Route Rendering when activeRoutes, selectedRouteId, or showCorridors changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !activeRoutes || activeRoutes.length === 0) {
+    if (!map) return;
+
+    const hasValidRoutes = activeRoutes && activeRoutes.some(hasValidCoords);
+    if (!hasValidRoutes) {
       clearEndpointMarkers();
+      clearRouteLayers(map);
+      if (showCorridorsRef.current) {
+        addCorridorsOverlay(map);
+      } else {
+        removeCorridorsOverlay(map);
+      }
       return;
     }
 
+    removeCorridorsOverlay(map);
     renderRoutesOnMap(map, activeRoutes, { fitBounds: true, forceReplace: true });
     const t = window.setTimeout(() => {
+      removeCorridorsOverlay(map);
       renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds: false, forceReplace: false });
     }, 300);
     return () => window.clearTimeout(t);
-  }, [activeRoutes, effectiveSelectedRouteId]);
+  }, [activeRoutes, effectiveSelectedRouteId, showCorridors]);
 
   // Handle selectedLocation flyTo
   useEffect(() => {

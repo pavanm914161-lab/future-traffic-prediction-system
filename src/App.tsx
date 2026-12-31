@@ -176,6 +176,7 @@ export const App: React.FC = () => {
                     destinationLabel={activeQuery?.destination}
                     selectedRouteId={selectedRouteId}
                     onSelectRoute={setSelectedRouteId}
+                    showCorridors={false}
                     heightClass="h-[400px] sm:h-[480px]"
                   />
                 </div>
@@ -200,6 +201,7 @@ export const App: React.FC = () => {
                 destinationLabel={activeQuery?.destination}
                 selectedRouteId={selectedRouteId}
                 onSelectRoute={setSelectedRouteId}
+                showCorridors={false}
                 heightClass="h-[400px] sm:h-[460px]"
               />
             </div>
