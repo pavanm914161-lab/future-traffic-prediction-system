@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import rawFirebaseConfig from '../firebase-applet-config.json';
 
 // Ensure 127.0.0.1 redirect normalization per Firebase Auth requirements
 if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
@@ -10,10 +10,30 @@ if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
   window.location.replace(url.toString());
 }
 
+function normalizeAuthDomain(value: string): string {
+  return value
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+}
+
+const firebaseConfig = {
+  apiKey: rawFirebaseConfig.apiKey.trim(),
+  authDomain: normalizeAuthDomain(rawFirebaseConfig.authDomain),
+  projectId: rawFirebaseConfig.projectId.trim(),
+  storageBucket: rawFirebaseConfig.storageBucket.trim(),
+  messagingSenderId: rawFirebaseConfig.messagingSenderId.trim(),
+  appId: rawFirebaseConfig.appId.trim(),
+};
+
+export const firebaseProjectId = firebaseConfig.projectId;
+export const firebaseAuthDomain = firebaseConfig.authDomain;
+
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || 'future-traffic-db');
+export const db = getFirestore(app, rawFirebaseConfig.firestoreDatabaseId || 'future-traffic-db');
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',

@@ -4,13 +4,20 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   sendPasswordResetEmail,
   updateProfile,
   onAuthStateChanged
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, firebaseProjectId, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+
+function formatUnauthorizedDomainMessage(): string {
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+  return `This domain (${host}) is not authorized for Firebase Authentication in project "${firebaseProjectId}". Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, then hard-refresh this page.`;
+}
 
 export interface UserProfile {
   userId: string;
@@ -43,6 +50,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let mounted = true;
+
+    getRedirectResult(auth).catch((err: any) => {
+      if (!mounted) return;
+      if (err?.code === 'auth/unauthorized-domain') {
+        setError(formatUnauthorizedDomainMessage());
+      } else if (err?.code && err.code !== 'auth/popup-closed-by-user') {
+        setError(err.message || 'Google sign-in redirect failed.');
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
@@ -71,7 +89,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, []);
 
   const registerWithEmail = async (fullName: string, email: string, pass: string, confirmPass: string) => {
@@ -112,6 +133,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         msg = 'Invalid email address format.';
       } else if (err.code === 'auth/weak-password') {
         msg = 'Password is too weak. Please use at least 6 characters.';
+      } else if (err.code === 'auth/unauthorized-domain') {
+        msg = formatUnauthorizedDomainMessage();
       } else if (err.code === 'auth/network-request-failed') {
         msg = 'Network connection error: Unable to reach Firebase Auth. Please verify your connection or use Google Sign-In.';
       } else if (err.code === 'auth/operation-not-allowed') {
@@ -133,6 +156,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let msg = 'Incorrect email address or password.';
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         msg = 'Invalid email or password. Please verify your credentials.';
+      } else if (err.code === 'auth/unauthorized-domain') {
+        msg = formatUnauthorizedDomainMessage();
       } else if (err.code === 'auth/too-many-requests') {
         msg = 'Too many failed login attempts. Please try again later or reset password.';
       }
@@ -159,10 +184,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserProfile(newProfile);
       }
     } catch (err: any) {
-      if (err.code === 'auth/popup-closed-by-user') {
+      if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
         return;
       }
-      const msg = err.message || 'Google sign in failed.';
+      if (
+        err.code === 'auth/popup-blocked' ||
+        err.code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: any) {
+          const redirectMsg =
+            redirectErr?.code === 'auth/unauthorized-domain'
+              ? formatUnauthorizedDomainMessage()
+              : redirectErr?.message || 'Google sign-in redirect failed.';
+          setError(redirectMsg);
+          throw new Error(redirectMsg);
+        }
+      }
+      const msg =
+        err.code === 'auth/unauthorized-domain'
+          ? formatUnauthorizedDomainMessage()
+          : err.message || 'Google sign in failed.';
       setError(msg);
       throw new Error(msg);
     }
@@ -176,7 +220,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await sendPasswordResetEmail(auth, email);
     } catch (err: any) {
-      const msg = err.message || 'Failed to send password reset email.';
+      const msg =
+        err.code === 'auth/unauthorized-domain'
+          ? formatUnauthorizedDomainMessage()
+          : err.message || 'Failed to send password reset email.';
       setError(msg);
       throw new Error(msg);
     }
