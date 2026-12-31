@@ -9,12 +9,12 @@ export default {
     extend: {
       colors: {
         navy: {
-          950: '#060A12',
-          900: '#0B1120',
-          850: '#0F172A',
-          800: '#151F36',
-          700: '#1E293B',
-          600: '#334155'
+          950: 'rgb(var(--color-navy-950) / <alpha-value>)',
+          900: 'rgb(var(--color-navy-900) / <alpha-value>)',
+          850: 'rgb(var(--color-navy-850) / <alpha-value>)',
+          800: 'rgb(var(--color-navy-800) / <alpha-value>)',
+          700: 'rgb(var(--color-navy-700) / <alpha-value>)',
+          600: 'rgb(var(--color-navy-600) / <alpha-value>)',
         },
         cyan: {
           400: '#22D3EE',
@@ -29,9 +29,14 @@ export default {
         }
       },
       boxShadow: {
-        'glow-cyan': '0 0 20px rgba(6, 182, 212, 0.35)',
-        'glow-blue': '0 0 25px rgba(59, 130, 246, 0.3)',
-        'card-glass': '0 8px 32px 0 rgba(0, 0, 0, 0.37)'
+        'glow-cyan': 'var(--shadow-glow-cyan)',
+        'glow-blue': 'var(--shadow-glow-blue)',
+        'card-glass': 'var(--shadow-card-glass)',
+        'elevated': 'var(--shadow-elevated)'
+      },
+      fontFamily: {
+        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace']
       }
     },
   },

@@ -2,56 +2,161 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Light Mode Palette — Crisp Architectural Slate & Ice */
+  --color-navy-950: 241 245 249; /* #F1F5F9 canvas */
+  --color-navy-900: 255 255 255; /* #FFFFFF elevated cards */
+  --color-navy-850: 248 250 252; /* #F8FAFC subtle surface */
+  --color-navy-800: 226 232 240; /* #E2E8F0 hover / recessed */
+  --color-navy-700: 203 213 225; /* #CBD5E1 borders */
+  --color-navy-600: 148 163 184; /* #94A3B8 strong borders */
+
+  --shadow-glow-cyan: 0 8px 20px -6px rgba(6, 182, 212, 0.35);
+  --shadow-glow-blue: 0 10px 24px -8px rgba(37, 99, 235, 0.25);
+  --shadow-card-glass: 0 8px 28px -12px rgba(15, 23, 42, 0.12);
+  --shadow-elevated: 0 1px 3px rgba(15, 23, 42, 0.06), 0 10px 24px -14px rgba(15, 23, 42, 0.14);
+}
+
+html.dark {
+  /* Dark Mode Palette — Obsidian Command Center */
+  --color-navy-950: 6 10 18;     /* #060A12 canvas */
+  --color-navy-900: 11 17 32;    /* #0B1120 elevated cards */
+  --color-navy-850: 15 23 42;    /* #0F172A subtle surface */
+  --color-navy-800: 21 31 54;    /* #151F36 hover / recessed */
+  --color-navy-700: 30 41 59;    /* #1E293B borders */
+  --color-navy-600: 51 65 85;    /* #334155 strong borders */
+
+  --shadow-glow-cyan: 0 0 22px rgba(6, 182, 212, 0.30);
+  --shadow-glow-blue: 0 0 26px rgba(59, 130, 246, 0.26);
+  --shadow-card-glass: 0 12px 36px 0 rgba(0, 0, 0, 0.45);
+  --shadow-elevated: 0 10px 30px -12px rgba(0, 0, 0, 0.55);
+}
+
 @layer base {
-  html, body {
+  html,
+  body {
     overflow-x: hidden;
   }
+
   body {
-    background-color: #060A12;
-    color: #F8FAFC;
+    background-color: rgb(var(--color-navy-950));
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(6, 182, 212, 0.08), transparent 36%),
+      radial-gradient(circle at 88% 12%, rgba(59, 130, 246, 0.07), transparent 34%);
+    background-attachment: fixed;
+    color: #0F172A;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  html.dark body {
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(6, 182, 212, 0.09), transparent 40%),
+      radial-gradient(circle at 88% 10%, rgba(59, 130, 246, 0.08), transparent 36%);
+    color: #F8FAFC;
+  }
+
+  /* Native form controls adapt cleanly to theme */
+  select option {
+    background-color: #FFFFFF;
+    color: #0F172A;
+  }
+  html.dark select option {
+    background-color: #0B1120;
+    color: #F1F5F9;
   }
 }
 
-/* Custom Scrollbar for Dark Theme */
+/* Custom Theme-Aware Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #090D16;
+  background: rgb(var(--color-navy-950));
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E293B;
-  border-radius: 4px;
+  background: rgb(var(--color-navy-700));
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #06B6D4;
 }
 
-/* MapLibre Popup Custom Styling */
+/* Subtle polish animations */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Refined Light-mode tabular readability & crisp card elevation */
+.ui-card {
+  background-color: rgb(var(--color-navy-900) / 0.94);
+  border: 1px solid rgb(var(--color-navy-700) / 0.72);
+  box-shadow: var(--shadow-elevated);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 200ms ease;
+}
+
+.ui-card-interactive:hover {
+  border-color: rgba(6, 182, 212, 0.55);
+}
+
+/* MapLibre Popup Theme-Aware Styling */
 .maplibregl-popup-content {
-  background: rgba(11, 17, 32, 0.95) !important;
-  border: 1px solid rgba(6, 182, 212, 0.4) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1px solid rgba(6, 182, 212, 0.45) !important;
   border-radius: 12px !important;
-  color: #F8FAFC !important;
+  color: #0F172A !important;
   padding: 10px 14px !important;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 0 15px rgba(6, 182, 212, 0.2) !important;
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.2) !important;
   backdrop-filter: blur(8px) !important;
 }
 
+html.dark .maplibregl-popup-content {
+  background: rgba(11, 17, 32, 0.95) !important;
+  color: #F8FAFC !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 0 15px rgba(6, 182, 212, 0.2) !important;
+}
+
 .maplibregl-popup-anchor-top .maplibregl-popup-tip {
+  border-bottom-color: rgba(255, 255, 255, 0.96) !important;
+}
+html.dark .maplibregl-popup-anchor-top .maplibregl-popup-tip {
   border-bottom-color: rgba(11, 17, 32, 0.95) !important;
 }
 .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
+  border-top-color: rgba(255, 255, 255, 0.96) !important;
+}
+html.dark .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
   border-top-color: rgba(11, 17, 32, 0.95) !important;
 }
-.maplibregl-popup-anchor-left .maplibregl-popup-tip {
-  border-right-color: rgba(11, 17, 32, 0.95) !important;
+
+/* MapLibre Controls Theme Harmony */
+.maplibregl-ctrl-group {
+  border-radius: 10px !important;
+  overflow: hidden;
+  border: 1px solid rgb(var(--color-navy-700) / 0.85) !important;
+  box-shadow: var(--shadow-elevated) !important;
 }
-.maplibregl-popup-anchor-right .maplibregl-popup-tip {
-  border-left-color: rgba(11, 17, 32, 0.95) !important;
+html.dark .maplibregl-ctrl-group {
+  background-color: #0B1120 !important;
+}
+html.dark .maplibregl-ctrl-group button + button {
+  border-top-color: #1E293B !important;
+}
+html.dark .maplibregl-ctrl-icon {
+  filter: invert(1) hue-rotate(180deg) brightness(1.1);
 }

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Layers, Activity, Navigation, MapPin, Sparkles, RefreshCw } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+import { apiFetch } from '../api';
+import { Layers, Activity, Navigation } from 'lucide-react';
 
 interface RouteData {
   route_id: string;
@@ -21,14 +23,20 @@ interface InteractiveMapProps {
   heightClass?: string;
 }
 
+type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
+
 // Certified permanent watermark-free basemaps
-const BASEMAP_STYLES: Record<string, { label: string; style: any }> = {
+const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
   vector: {
-    label: 'Dark Vector',
+    label: 'Dark',
     style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
   },
+  light: {
+    label: 'Light',
+    style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+  },
   esri: {
-    label: 'Dark Canvas',
+    label: 'Canvas',
     style: {
       version: 8,
       sources: {
@@ -55,7 +63,7 @@ const BASEMAP_STYLES: Record<string, { label: string; style: any }> = {
     }
   },
   osm: {
-    label: 'Street Map',
+    label: 'Streets',
     style: {
       version: 8,
       sources: {
@@ -81,11 +89,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   selectedLocation,
   heightClass = "h-[540px]"
 }) => {
+  const { isDark } = useTheme();
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
-  
-  const [activeBasemap, setActiveBasemap] = useState<'vector' | 'esri' | 'osm'>('vector');
+  const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
+  activeRoutesRef.current = activeRoutes;
+
+  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => (isDark ? 'vector' : 'light'));
+  const activeBasemapRef = useRef<BasemapKey>(activeBasemap);
+  activeBasemapRef.current = activeBasemap;
 
   // Purge any stale legacy keys from localStorage to ensure 100% permanent key-free operation
   useEffect(() => {
@@ -202,7 +215,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const initialStyle: any = BASEMAP_STYLES.vector.style;
+    const initialStyle: any = BASEMAP_STYLES[isDark ? 'vector' : 'light'].style;
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
@@ -220,7 +233,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     // Throttled probe calculation on mouse movement
     let lastProbeTime = 0;
-    
+
     map.on('mousemove', (e) => {
       const { lng, lat } = e.lngLat;
       setCursorCoords({ lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)) });
@@ -228,19 +241,19 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       const now = Date.now();
       if (now - lastProbeTime > 120) {
         lastProbeTime = now;
-        
+
         const hour = new Date().getHours();
         const isPeak = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
         const latVariance = Math.sin(lat * 80) * Math.cos(lng * 80);
-        
+
         let congestionPct = Math.round(35 + (isPeak ? 35 : 10) + latVariance * 25);
         congestionPct = Math.max(8, Math.min(94, congestionPct));
-        
+
         let level = 'Low';
         let color = '#10B981';
         let status = 'Free Flow';
         let speed = Math.round(90 - (congestionPct * 0.7));
-        
+
         if (congestionPct > 80) {
           level = 'Severe';
           color = '#EF4444';
@@ -257,8 +270,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
         const estVehicles = Math.round(congestionPct * 42 + 250);
         const density = Math.round(estVehicles / Math.max(speed, 12));
-        const locName = lat > 40.73 ? 'North Corridor District' : 'South Metropolitan Area';
-        const road = latVariance > 0 ? 'Interstate Express Corridor' : 'Metropolitan Arterial Highway';
+        const locName = lat >= 8 && lat <= 37 && lng >= 68 && lng <= 98 ? 'India Highway Network' : 'Metropolitan Sector';
+        const road = latVariance > 0 ? 'National / Express Corridor' : 'Metropolitan Arterial Road';
 
         setHoverInfo({
           locationName: locName,
@@ -277,11 +290,12 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     map.on('click', async (e) => {
       const { lng, lat } = e.lngLat;
       try {
-        const res = await fetch('/api/traffic/probe', {
+        const res = await apiFetch('/api/traffic/probe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ latitude: lat, longitude: lng })
         });
+        if (!res.ok) return;
         const data = await res.json();
         if (onLocationSelect) {
           onLocationSelect(data);
@@ -294,15 +308,15 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     // Add static prominent corridors overlay once style is loaded
     map.on('load', () => {
       addCorridorsOverlay(map);
-      if (activeRoutes && activeRoutes.length > 0) {
-        renderRoutesOnMap(map, activeRoutes);
+      if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
+        renderRoutesOnMap(map, activeRoutesRef.current);
       }
     });
 
     // Error fallback to ESRI Dark Canvas if vector fails
     map.on('error', (e) => {
       if (e?.error?.message?.includes('style') || e?.error?.message?.includes('vector')) {
-        console.warn('Switching to ESRI Dark Canvas fallback due to style error:', e.error);
+        console.warn('Switching to ESRI Canvas fallback due to style error:', e.error);
         map.setStyle(BASEMAP_STYLES.esri.style as any);
         setActiveBasemap('esri');
       }
@@ -312,6 +326,26 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       map.remove();
     };
   }, []);
+
+  // Automatically sync basemap with Light/Dark theme switch
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const current = activeBasemapRef.current;
+    const target: BasemapKey = isDark ? 'vector' : 'light';
+    if (current === target) return;
+    if (current === 'vector' || current === 'light') {
+      setActiveBasemap(target);
+      activeBasemapRef.current = target;
+      map.setStyle(BASEMAP_STYLES[target].style as any);
+      map.once('style.load', () => {
+        addCorridorsOverlay(map);
+        if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
+          renderRoutesOnMap(map, activeRoutesRef.current);
+        }
+      });
+    }
+  }, [isDark]);
 
   // Handle Dynamic Route Rendering
   useEffect(() => {
@@ -422,68 +456,67 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     map.easeTo({ pitch: nextTilt, duration: 800 });
   };
 
-  const switchBasemap = (key: 'vector' | 'esri' | 'osm') => {
+  const switchBasemap = (key: BasemapKey) => {
     const map = mapRef.current;
     if (!map || key === activeBasemap) return;
     setActiveBasemap(key);
     map.setStyle(BASEMAP_STYLES[key].style as any);
     map.once('style.load', () => {
       addCorridorsOverlay(map);
-      if (activeRoutes && activeRoutes.length > 0) {
-        renderRoutesOnMap(map, activeRoutes);
+      if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
+        renderRoutesOnMap(map, activeRoutesRef.current);
       }
     });
   };
 
-
   return (
-    <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-cyan-500/20 shadow-2xl bg-navy-950`}>
+    <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 dark:border-cyan-500/25 shadow-elevated bg-navy-900`}>
       {/* 3D Map canvas */}
       <div ref={mapContainerRef} className="w-full h-full" />
 
       {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
       <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
         <div className="pointer-events-auto space-y-1.5 sm:space-y-2 max-w-full sm:max-w-[340px]">
-          <div className="bg-navy-900/90 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
-            <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-700/50 gap-2">
-              <span className="font-semibold text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
-                <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" /> Traffic Heat Map
+          <div className="bg-navy-900/95 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-200 dark:border-slate-700/50 gap-2">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
+                <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" /> Traffic Heat Map
               </span>
-              <span className="text-[9px] sm:text-[10px] text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30 whitespace-nowrap shrink-0">
+              <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap shrink-0">
                 <span className="sm:hidden">3D</span>
                 <span className="hidden sm:inline">3D Tilted View</span>
               </span>
             </div>
             <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
               <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981] shrink-0"></span>
-                <span className="text-slate-300 font-medium">Low (&lt;30%)</span>
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
+                <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shadow-[0_0_8px_#F59E0B] shrink-0"></span>
-                <span className="text-slate-300 font-medium">Moderate</span>
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
+                <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shadow-[0_0_8px_#F97316] shrink-0"></span>
-                <span className="text-slate-300 font-medium">Heavy (60-80%)</span>
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
+                <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shadow-[0_0_8px_#EF4444] shrink-0"></span>
-                <span className="text-slate-300 font-medium">Severe (&gt;80%)</span>
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
+                <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
               </div>
             </div>
           </div>
 
           {/* Quick Basemap Switcher */}
-          <div className="bg-navy-900/85 backdrop-blur-md p-1 rounded-lg border border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
-            {(['vector', 'esri', 'osm'] as const).map((key) => (
+          <div className="bg-navy-900/90 backdrop-blur-md p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
+            {(['vector', 'light', 'esri', 'osm'] as const).map((key) => (
               <button
                 key={key}
                 onClick={() => switchBasemap(key)}
-                className={`px-2 sm:px-2.5 py-1 rounded transition-all font-medium whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 rounded transition-all font-semibold whitespace-nowrap ${
                   activeBasemap === key
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-cyan-100 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-500/40 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 {BASEMAP_STYLES[key].label}
@@ -495,23 +528,23 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         {/* Perspective Tilt Control */}
         <button
           onClick={toggleTilt}
-          className="pointer-events-auto self-start sm:self-auto bg-navy-900/90 hover:bg-navy-800 text-cyan-400 border border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-medium transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
+          className="pointer-events-auto self-start sm:self-auto bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
           title="Toggle 3D Perspective Tilt"
         >
-          <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
+          <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Tilt: {tiltAngle}°</span>
         </button>
       </div>
 
       {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
-      <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/90 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-700/80 shadow-2xl text-[11px] sm:text-xs">
+      <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 shrink-0">
+          <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/40 text-cyan-600 dark:text-cyan-400 shrink-0">
             <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
-            <div className="text-slate-200 font-mono font-medium truncate">
+            <div className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
+            <div className="text-slate-900 dark:text-slate-200 font-mono font-medium truncate tabular-nums">
               {cursorCoords
                 ? `${Math.abs(cursorCoords.lat)}° ${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng)}° ${cursorCoords.lng >= 0 ? 'E' : 'W'}`
                 : 'Tap or hover map to inspect'}
@@ -520,23 +553,23 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         </div>
 
         {hoverInfo ? (
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap">
-            <div className="sm:border-l sm:border-slate-700 sm:pl-3 min-w-0">
-              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
-              <span className="text-cyan-300 font-medium truncate block">{hoverInfo.roadName}</span>
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap tabular-nums">
+            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3 min-w-0">
+              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
+              <span className="text-cyan-700 dark:text-cyan-300 font-semibold truncate block">{hoverInfo.roadName}</span>
             </div>
-            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
-              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
-              <span className="text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
+            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
+              <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
             </div>
-            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
-              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
-              <span className="text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
+            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
+              <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
             </div>
-            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
-              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
+            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
               <span
-                className="inline-block px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold text-slate-950"
+                className="inline-block px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-slate-950"
                 style={{ backgroundColor: hoverInfo.color }}
               >
                 {hoverInfo.congestionPct}% ({hoverInfo.level})
@@ -544,8 +577,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5 text-cyan-500 animate-pulse shrink-0" />
+          <div className="text-slate-500 dark:text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-500 animate-pulse shrink-0" />
             <span>Tap or hover roads to view speed and congestion</span>
           </div>
         )}
