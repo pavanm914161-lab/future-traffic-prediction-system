@@ -58,25 +58,25 @@ export const CurrentTrafficView: React.FC<CurrentTrafficViewProps> = ({
         </div>
 
         {/* Quick Coordinate Probe Bar */}
-        <form onSubmit={handleManualProbe} className="flex items-center gap-2 bg-navy-950/80 p-1.5 rounded-xl border border-slate-700/80 text-xs">
+        <form onSubmit={handleManualProbe} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-navy-950/80 p-1.5 rounded-xl border border-slate-700/80 text-xs w-full md:w-auto">
           <input
             type="text"
             value={customLat}
             onChange={(e) => setCustomLat(e.target.value)}
             placeholder="Latitude"
-            className="w-24 bg-navy-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
+            className="flex-1 min-w-[90px] sm:w-24 bg-navy-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
           />
           <input
             type="text"
             value={customLon}
             onChange={(e) => setCustomLon(e.target.value)}
             placeholder="Longitude"
-            className="w-24 bg-navy-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
+            className="flex-1 min-w-[90px] sm:w-24 bg-navy-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
           />
           <button
             type="submit"
             disabled={isProbing}
-            className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3 py-1.5 rounded-lg font-bold text-xs transition-all shadow-glow-cyan flex items-center gap-1"
+            className="w-full sm:w-auto justify-center bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3 py-1.5 rounded-lg font-bold text-xs transition-all shadow-glow-cyan flex items-center gap-1"
           >
             {isProbing ? 'Probing...' : 'Inspect'}
           </button>

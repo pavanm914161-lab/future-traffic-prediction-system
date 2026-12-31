@@ -16,6 +16,7 @@ import { Activity, Radio, Layers, TrendingUp, Compass, ArrowUpRight, ShieldCheck
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
 
   // Shared state for map and views
   const [selectedLocationData, setSelectedLocationData] = useState<any>(null);
@@ -29,10 +30,10 @@ export const App: React.FC = () => {
             <Activity className="w-7 h-7 text-cyan-400 animate-spin" />
           </div>
         </div>
-        <h2 className="text-sm font-bold tracking-widest text-slate-200 uppercase font-mono">
+        <h2 className="text-sm font-bold tracking-widest text-slate-200 uppercase font-mono text-center">
           Loading Traffic Prediction System
         </h2>
-        <p className="text-xs text-slate-500 mt-1">Connecting to Cloud Firestore & ML Engines...</p>
+        <p className="text-xs text-slate-500 mt-1 text-center">Connecting to Cloud Firestore & ML Engines...</p>
       </div>
     );
   }
@@ -62,22 +63,32 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#060A12] text-slate-100 flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
-      <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Navbar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onToggleSidebar={() => setIsSidebarOpen((open) => !open)}
+      />
 
-      <div className="flex flex-1 overflow-hidden">
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <div className="flex flex-1 min-w-0 relative">
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          isOpen={isSidebarOpen}
+          onClose={() => setIsSidebarOpen(false)}
+        />
 
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 space-y-6">
+        <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-3 sm:p-5 md:p-6 lg:p-8 space-y-4 sm:space-y-6">
           {/* View 1: Main Dashboard (Interactive 3D Map + Quick KPIs + Live Probe) */}
           {activeTab === 'dashboard' && (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               {/* Header Overview Card */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-navy-900 to-navy-850 border border-cyan-500/30 shadow-xl">
-                <div>
-                  <div className="flex items-center gap-2 text-cyan-400 font-mono text-xs uppercase tracking-wider mb-1">
-                    <Activity className="w-4 h-4 animate-pulse" /> Live Metropolitan Traffic Console
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-navy-900 to-navy-850 border border-cyan-500/30 shadow-xl">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-cyan-400 font-mono text-[10px] sm:text-xs uppercase tracking-wider mb-1">
+                    <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-pulse shrink-0" />
+                    <span className="truncate">Live Metropolitan Traffic Console</span>
                   </div>
-                  <h2 className="text-xl md:text-2xl font-extrabold text-slate-100">
+                  <h2 className="text-lg sm:text-xl md:text-2xl font-extrabold text-slate-100 leading-snug">
                     Interactive 3D World Traffic Map
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
@@ -85,17 +96,17 @@ export const App: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 shrink-0">
                   <button
                     onClick={() => setActiveTab('future_prediction')}
-                    className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-glow-cyan flex items-center gap-2"
+                    className="w-full sm:w-auto justify-center bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-glow-cyan flex items-center gap-2 whitespace-nowrap"
                   >
-                    <TrendingUp className="w-4 h-4" />
+                    <TrendingUp className="w-4 h-4 shrink-0" />
                     <span>Run 15-Day Prediction</span>
                   </button>
                   <button
                     onClick={() => setActiveTab('route_comparison')}
-                    className="bg-navy-950 hover:bg-navy-800 border border-slate-700 hover:border-cyan-500 text-slate-200 font-bold px-4 py-2.5 rounded-xl text-xs transition-all"
+                    className="w-full sm:w-auto justify-center bg-navy-950 hover:bg-navy-800 border border-slate-700 hover:border-cyan-500 text-slate-200 font-bold px-4 py-2.5 rounded-xl text-xs transition-all whitespace-nowrap"
                   >
                     Compare Routes
                   </button>
@@ -106,7 +117,7 @@ export const App: React.FC = () => {
               <InteractiveMap
                 onLocationSelect={(data) => setSelectedLocationData(data)}
                 activeRoutes={activeRoutes}
-                heightClass="h-[560px]"
+                heightClass="h-[440px] sm:h-[520px] lg:h-[560px]"
               />
 
               {/* Quick Live Probe Inspection Telemetry */}
@@ -119,28 +130,28 @@ export const App: React.FC = () => {
 
           {/* View 2: Current Traffic Analysis */}
           {activeTab === 'current_traffic' && (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               <CurrentTrafficView
                 selectedLocationData={selectedLocationData}
                 onProbeLocation={handleProbeLocation}
               />
               <InteractiveMap
                 onLocationSelect={(data) => setSelectedLocationData(data)}
-                heightClass="h-[460px]"
+                heightClass="h-[400px] sm:h-[460px]"
               />
             </div>
           )}
 
           {/* View 3: Future Traffic Prediction (Main Feature) */}
           {activeTab === 'future_prediction' && (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               <FuturePredictionView onPredictionComplete={handlePredictionComplete} />
               {activeRoutes.length > 0 && (
-                <div className="bg-navy-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
+                <div className="bg-navy-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
                   <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
                     <Layers className="w-4 h-4 text-cyan-400" /> 3D Map Route Visualization Overlay
                   </h3>
-                  <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[480px]" />
+                  <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[400px] sm:h-[480px]" />
                 </div>
               )}
             </div>
@@ -148,12 +159,12 @@ export const App: React.FC = () => {
 
           {/* View 4: Route Comparison */}
           {activeTab === 'route_comparison' && (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               <RouteComparisonView
                 initialRoutes={activeRoutes}
                 onSelectRoute={(r) => setActiveRoutes([r])}
               />
-              <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[460px]" />
+              <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[400px] sm:h-[460px]" />
             </div>
           )}
 

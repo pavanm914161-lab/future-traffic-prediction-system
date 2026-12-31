@@ -441,99 +441,102 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       {/* 3D Map canvas */}
       <div ref={mapContainerRef} className="w-full h-full" />
 
-      {/* Top Left Floating Traffic Legend & Basemap Switcher */}
-      <div className="absolute top-4 left-4 z-10 space-y-2">
-        <div className="bg-navy-900/90 backdrop-blur-md p-3.5 rounded-xl border border-slate-700/60 shadow-lg text-xs space-y-2">
-          <div className="flex items-center justify-between pb-1.5 border-b border-slate-700/50 gap-3">
-            <span className="font-semibold text-slate-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-cyan-400" /> Traffic Heat Map
-            </span>
-            <span className="text-[10px] text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30">
-              3D Tilted View
-            </span>
+      {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
+      <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+        <div className="pointer-events-auto space-y-1.5 sm:space-y-2 max-w-full sm:max-w-[340px]">
+          <div className="bg-navy-900/90 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-700/50 gap-2">
+              <span className="font-semibold text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
+                <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" /> Traffic Heat Map
+              </span>
+              <span className="text-[9px] sm:text-[10px] text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30 whitespace-nowrap shrink-0">
+                <span className="sm:hidden">3D</span>
+                <span className="hidden sm:inline">3D Tilted View</span>
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
+              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981] shrink-0"></span>
+                <span className="text-slate-300 font-medium">Low (&lt;30%)</span>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shadow-[0_0_8px_#F59E0B] shrink-0"></span>
+                <span className="text-slate-300 font-medium">Moderate</span>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shadow-[0_0_8px_#F97316] shrink-0"></span>
+                <span className="text-slate-300 font-medium">Heavy (60-80%)</span>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shadow-[0_0_8px_#EF4444] shrink-0"></span>
+                <span className="text-slate-300 font-medium">Severe (&gt;80%)</span>
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#10B981] shadow-[0_0_8px_#10B981]"></span>
-              <span className="text-slate-300 font-medium">Low (&lt;30%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#F59E0B] shadow-[0_0_8px_#F59E0B]"></span>
-              <span className="text-slate-300 font-medium">Moderate (30-60%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#F97316] shadow-[0_0_8px_#F97316]"></span>
-              <span className="text-slate-300 font-medium">Heavy (60-80%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#EF4444] shadow-[0_0_8px_#EF4444]"></span>
-              <span className="text-slate-300 font-medium">Severe (&gt;80%)</span>
-            </div>
+
+          {/* Quick Basemap Switcher */}
+          <div className="bg-navy-900/85 backdrop-blur-md p-1 rounded-lg border border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
+            {(['vector', 'esri', 'osm'] as const).map((key) => (
+              <button
+                key={key}
+                onClick={() => switchBasemap(key)}
+                className={`px-2 sm:px-2.5 py-1 rounded transition-all font-medium whitespace-nowrap ${
+                  activeBasemap === key
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {BASEMAP_STYLES[key].label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Quick Basemap Switcher */}
-        <div className="bg-navy-900/85 backdrop-blur-md p-1 rounded-lg border border-slate-700/60 shadow flex items-center gap-1 text-[10px]">
-          {(['vector', 'esri', 'osm'] as const).map((key) => (
-            <button
-              key={key}
-              onClick={() => switchBasemap(key)}
-              className={`px-2.5 py-1 rounded transition-all font-medium ${
-                activeBasemap === key
-                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {BASEMAP_STYLES[key].label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Top Right Controls (Perspective Tilt) */}
-      <div className="absolute top-4 right-16 z-10 flex items-center gap-2">
+        {/* Perspective Tilt Control */}
         <button
           onClick={toggleTilt}
-          className="bg-navy-900/85 hover:bg-navy-800 text-cyan-400 border border-cyan-500/40 p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-medium transition-all hover:shadow-glow-cyan"
+          className="pointer-events-auto self-start sm:self-auto bg-navy-900/90 hover:bg-navy-800 text-cyan-400 border border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-medium transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
           title="Toggle 3D Perspective Tilt"
         >
-          <Layers className="w-4 h-4 text-cyan-400" />
+          <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
           <span>Tilt: {tiltAngle}°</span>
         </button>
       </div>
 
       {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
-      <div className="absolute bottom-4 left-4 right-4 z-10 flex flex-col md:flex-row items-center justify-between gap-3 bg-navy-900/90 backdrop-blur-md px-4 py-3 rounded-xl border border-slate-700/80 shadow-2xl text-xs">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-400">
-            <Navigation className="w-4 h-4" />
+      <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/90 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-700/80 shadow-2xl text-[11px] sm:text-xs">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-400 shrink-0">
+            <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </div>
-          <div>
-            <div className="text-slate-400 text-[10px] uppercase font-mono">Cursor Coordinates</div>
-            <div className="text-slate-200 font-mono font-medium">
-              {cursorCoords ? `${cursorCoords.lat}° N, ${cursorCoords.lng}° W` : 'Move cursor over map to inspect'}
+          <div className="min-w-0">
+            <div className="text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
+            <div className="text-slate-200 font-mono font-medium truncate">
+              {cursorCoords
+                ? `${Math.abs(cursorCoords.lat)}° ${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng)}° ${cursorCoords.lng >= 0 ? 'E' : 'W'}`
+                : 'Tap or hover map to inspect'}
             </div>
           </div>
         </div>
 
         {hoverInfo ? (
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="border-l border-slate-700 pl-3">
-              <span className="text-slate-400 text-[10px] block">Nearby Road</span>
-              <span className="text-cyan-300 font-medium">{hoverInfo.roadName}</span>
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap">
+            <div className="sm:border-l sm:border-slate-700 sm:pl-3 min-w-0">
+              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
+              <span className="text-cyan-300 font-medium truncate block">{hoverInfo.roadName}</span>
             </div>
-            <div className="border-l border-slate-700 pl-3">
-              <span className="text-slate-400 text-[10px] block">Est. Speed</span>
+            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
+              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
               <span className="text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
             </div>
-            <div className="border-l border-slate-700 pl-3">
-              <span className="text-slate-400 text-[10px] block">Density</span>
+            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
+              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
               <span className="text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
             </div>
-            <div className="border-l border-slate-700 pl-3">
-              <span className="text-slate-400 text-[10px] block">Congestion</span>
+            <div className="sm:border-l sm:border-slate-700 sm:pl-3">
+              <span className="text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
               <span
-                className="inline-block px-2 py-0.5 rounded text-[11px] font-bold text-slate-950"
+                className="inline-block px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold text-slate-950"
                 style={{ backgroundColor: hoverInfo.color }}
               >
                 {hoverInfo.congestionPct}% ({hoverInfo.level})
@@ -541,9 +544,9 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-slate-400 italic text-[11px] flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5 text-cyan-500 animate-pulse" />
-            Hover anywhere on roads to view live speed and congestion
+          <div className="text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-cyan-500 animate-pulse shrink-0" />
+            <span>Tap or hover roads to view speed and congestion</span>
           </div>
         )}
       </div>
