@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../api';
-import { Layers, Activity, Navigation } from 'lucide-react';
+import { buildGoogleMapsDirectionsUrl, buildGoogleMapsLocationUrl } from '../utils/googleMaps';
+import { Layers, Activity, Navigation, ExternalLink, MapPin } from 'lucide-react';
 
 interface RouteData {
   route_id: string;
   route_name: string;
   route_type: string;
   distance_km: number;
+  predicted_duration_minutes?: number;
   coordinates: number[][]; // [lon, lat]
   congestion_level: string;
   congestion_percentage: number;
@@ -21,6 +23,10 @@ interface InteractiveMapProps {
   activeRoutes?: RouteData[];
   selectedLocation?: { lat: number; lon: number; name?: string } | null;
   heightClass?: string;
+  originLabel?: string;
+  destinationLabel?: string;
+  selectedRouteId?: string | null;
+  onSelectRoute?: (routeId: string) => void;
 }
 
 type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
@@ -69,9 +75,7 @@ const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
       sources: {
         'osm-base': {
           type: 'raster',
-          tiles: [
-            'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-          ],
+          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
           tileSize: 256,
           attribution: '&copy; OpenStreetMap contributors'
         }
@@ -83,29 +87,44 @@ const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
   }
 };
 
+function hasValidCoords(route: RouteData): boolean {
+  return Array.isArray(route.coordinates) && route.coordinates.length >= 2;
+}
+
 export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   onLocationSelect,
   activeRoutes = [],
   selectedLocation,
-  heightClass = "h-[540px]"
+  heightClass = 'h-[540px]',
+  originLabel,
+  destinationLabel,
+  selectedRouteId,
+  onSelectRoute
 }) => {
   const { isDark } = useTheme();
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const endpointMarkersRef = useRef<maplibregl.Marker[]>([]);
+
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
+
+  const [internalSelectedRouteId, setInternalSelectedRouteId] = useState<string | null>(null);
+  const effectiveSelectedRouteId =
+    selectedRouteId ??
+    internalSelectedRouteId ??
+    activeRoutes.find((r) => r.is_recommended)?.route_id ??
+    activeRoutes[0]?.route_id ??
+    null;
+  const selectedRouteIdRef = useRef<string | null>(effectiveSelectedRouteId);
+  selectedRouteIdRef.current = effectiveSelectedRouteId;
 
   const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => (isDark ? 'vector' : 'light'));
   const activeBasemapRef = useRef<BasemapKey>(activeBasemap);
   activeBasemapRef.current = activeBasemap;
 
-  // Purge any stale legacy keys from localStorage to ensure 100% permanent key-free operation
-  useEffect(() => {
-    localStorage.removeItem('future_traffic_custom_key');
-    localStorage.removeItem('future_traffic_custom_provider');
-  }, []);
-
+  const [pinnedCoords, setPinnedCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [cursorCoords, setCursorCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     locationName: string;
@@ -117,112 +136,288 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     color: string;
     status: string;
   } | null>(null);
-
   const [tiltAngle, setTiltAngle] = useState(48);
 
+  // Purge any stale legacy keys from localStorage to ensure permanent key-free operation
+  useEffect(() => {
+    localStorage.removeItem('future_traffic_custom_key');
+    localStorage.removeItem('future_traffic_custom_provider');
+  }, []);
+
+  const clearEndpointMarkers = () => {
+    endpointMarkersRef.current.forEach((m) => m.remove());
+    endpointMarkersRef.current = [];
+  };
+
   const addCorridorsOverlay = (map: maplibregl.Map) => {
-    if (map.getSource('traffic-corridors')) return;
+    try {
+      if (map.getSource('traffic-corridors')) return;
 
-    const trafficCorridors = {
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          properties: { color: '#EF4444', name: 'NH 44 Bengaluru-Chikkaballapur Corridor', congestion: '84% Severe Peak' },
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [77.5946, 12.9716],
-              [77.5970, 13.0358],
-              [77.5963, 13.1007],
-              [77.7066, 13.1986],
-              [77.7128, 13.2483],
-              [77.7275, 13.4325]
-            ]
+      const trafficCorridors = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { color: '#EF4444', name: 'NH 44 Bengaluru-Chikkaballapur Corridor', congestion: '84% Severe Peak' },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [77.5946, 12.9716],
+                [77.5970, 13.0358],
+                [77.5963, 13.1007],
+                [77.7066, 13.1986],
+                [77.7128, 13.2483],
+                [77.7275, 13.4325]
+              ]
+            }
+          },
+          {
+            type: 'Feature',
+            properties: { color: '#F97316', name: 'Outer Ring Road (ORR) Silk Board - Bellandur', congestion: '88% Heavy' },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [77.6238, 12.9177],
+                [77.6446, 12.9121],
+                [77.6784, 12.9304],
+                [77.6974, 12.9591]
+              ]
+            }
+          },
+          {
+            type: 'Feature',
+            properties: { color: '#10B981', name: 'Bengaluru-Mysuru 10-Lane Expressway (NH 275)', congestion: '22% Free Flow' },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [77.5946, 12.9716],
+                [77.2799, 12.7209],
+                [76.8958, 12.5244],
+                [76.6394, 12.2958]
+              ]
+            }
+          },
+          {
+            type: 'Feature',
+            properties: { color: '#F59E0B', name: 'Hosur Road Elevated Tollway (NH 44)', congestion: '45% Moderate' },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [77.6238, 12.9177],
+                [77.6602, 12.8452],
+                [77.8253, 12.7409]
+              ]
+            }
           }
-        },
-        {
-          type: 'Feature',
-          properties: { color: '#F97316', name: 'Outer Ring Road (ORR) Silk Board - Bellandur', congestion: '88% Heavy' },
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [77.6238, 12.9177],
-              [77.6446, 12.9121],
-              [77.6784, 12.9304],
-              [77.6974, 12.9591]
-            ]
-          }
-        },
-        {
-          type: 'Feature',
-          properties: { color: '#10B981', name: 'Bengaluru-Mysuru 10-Lane Expressway (NH 275)', congestion: '22% Free Flow' },
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [77.5946, 12.9716],
-              [77.2799, 12.7209],
-              [76.8958, 12.5244],
-              [76.6394, 12.2958]
-            ]
-          }
-        },
-        {
-          type: 'Feature',
-          properties: { color: '#F59E0B', name: 'Hosur Road Elevated Tollway (NH 44)', congestion: '45% Moderate' },
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [77.6238, 12.9177],
-              [77.6602, 12.8452],
-              [77.8253, 12.7409]
-            ]
-          }
+        ]
+      };
+
+      map.addSource('traffic-corridors', {
+        type: 'geojson',
+        data: trafficCorridors as any
+      });
+
+      map.addLayer({
+        id: 'traffic-glow-layer',
+        type: 'line',
+        source: 'traffic-corridors',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 8,
+          'line-opacity': 0.3,
+          'line-blur': 3
         }
-      ]
-    };
+      });
 
-    map.addSource('traffic-corridors', {
-      type: 'geojson',
-      data: trafficCorridors as any
-    });
+      map.addLayer({
+        id: 'traffic-line-layer',
+        type: 'line',
+        source: 'traffic-corridors',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 4,
+          'line-opacity': 0.85
+        }
+      });
+    } catch {
+      // Style may still be initializing; styledata / style.load retry will add it cleanly
+    }
+  };
 
-    map.addLayer({
-      id: 'traffic-glow-layer',
-      type: 'line',
-      source: 'traffic-corridors',
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': 8,
-        'line-opacity': 0.35,
-        'line-blur': 3
+  const renderRoutesOnMap = (
+    map: maplibregl.Map,
+    routes: RouteData[],
+    options: { fitBounds?: boolean; forceReplace?: boolean } = {}
+  ) => {
+    const { fitBounds = true, forceReplace = true } = options;
+    const validRoutes = (routes || []).filter(hasValidCoords);
+    if (validRoutes.length === 0) return;
+
+    // Avoid redundant re-draws during styledata events if layers are already present
+    if (!forceReplace) {
+      try {
+        const allPresent = validRoutes.every((_, idx) => Boolean(map.getLayer(`route-line-${idx + 1}`)));
+        if (allPresent) return;
+      } catch {
+        // Proceed to add
       }
-    });
+    }
 
-    map.addLayer({
-      id: 'traffic-line-layer',
-      type: 'line',
-      source: 'traffic-corridors',
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': 4.5,
-        'line-opacity': 0.95
+    try {
+      for (let i = 1; i <= 5; i++) {
+        if (map.getLayer(`route-line-${i}`)) map.removeLayer(`route-line-${i}`);
+        if (map.getLayer(`route-glow-${i}`)) map.removeLayer(`route-glow-${i}`);
+        if (map.getLayer(`route-casing-${i}`)) map.removeLayer(`route-casing-${i}`);
+        if (map.getSource(`route-source-${i}`)) map.removeSource(`route-source-${i}`);
       }
-    });
+
+      const activeId =
+        selectedRouteIdRef.current ??
+        validRoutes.find((r) => r.is_recommended)?.route_id ??
+        validRoutes[0].route_id;
+
+      // Draw non-selected routes first so the active/recommended route always sits on top
+      const ordered = [...validRoutes].sort((a, b) => {
+        const aScore = a.route_id === activeId ? 2 : a.is_recommended ? 1 : 0;
+        const bScore = b.route_id === activeId ? 2 : b.is_recommended ? 1 : 0;
+        return aScore - bScore;
+      });
+
+      const bounds = new maplibregl.LngLatBounds();
+      const useDarkCasing = activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'esri';
+
+      ordered.forEach((route, idx) => {
+        const sourceId = `route-source-${idx + 1}`;
+        const casingLayerId = `route-casing-${idx + 1}`;
+        const glowLayerId = `route-glow-${idx + 1}`;
+        const lineLayerId = `route-line-${idx + 1}`;
+        const isPrimary = route.route_id === activeId;
+        const color = route.congestion_color || (route.is_recommended ? '#10B981' : '#F59E0B');
+
+        const geojson = {
+          type: 'Feature',
+          properties: { color, name: route.route_name },
+          geometry: { type: 'LineString', coordinates: route.coordinates }
+        };
+
+        map.addSource(sourceId, { type: 'geojson', data: geojson as any });
+
+        // High-contrast casing outline so routes pop clearly even on busy OpenStreetMap Streets tiles
+        map.addLayer({
+          id: casingLayerId,
+          type: 'line',
+          source: sourceId,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': useDarkCasing ? '#020617' : '#FFFFFF',
+            'line-width': isPrimary ? 10.5 : 7,
+            'line-opacity': isPrimary ? 0.92 : 0.78
+          }
+        });
+
+        // Soft glow layer
+        map.addLayer({
+          id: glowLayerId,
+          type: 'line',
+          source: sourceId,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': color,
+            'line-width': isPrimary ? 13 : 8,
+            'line-opacity': isPrimary ? 0.35 : 0.18,
+            'line-blur': 3
+          }
+        });
+
+        // Main colored traffic line
+        map.addLayer({
+          id: lineLayerId,
+          type: 'line',
+          source: sourceId,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': color,
+            'line-width': isPrimary ? 6 : 3.5,
+            'line-opacity': isPrimary ? 1 : 0.78
+          }
+        });
+
+        route.coordinates.forEach(([lng, lat]) => {
+          if (typeof lng === 'number' && typeof lat === 'number') {
+            bounds.extend([lng, lat]);
+          }
+        });
+      });
+
+      // Place Origin (A) & Destination (B) markers for the active route
+      clearEndpointMarkers();
+      const primaryRoute = ordered[ordered.length - 1];
+      if (primaryRoute && primaryRoute.coordinates.length >= 2) {
+        const start = primaryRoute.coordinates[0];
+        const end = primaryRoute.coordinates[primaryRoute.coordinates.length - 1];
+
+        const makePin = (label: string, bg: string) => {
+          const el = document.createElement('div');
+          el.className = 'w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-extrabold text-white border-2 border-white shadow-lg';
+          el.style.backgroundColor = bg;
+          el.textContent = label;
+          return el;
+        };
+
+        endpointMarkersRef.current.push(
+          new maplibregl.Marker({ element: makePin('A', '#10B981') }).setLngLat([start[0], start[1]]).addTo(map),
+          new maplibregl.Marker({ element: makePin('B', '#EF4444') }).setLngLat([end[0], end[1]]).addTo(map)
+        );
+      }
+
+      if (fitBounds && !bounds.isEmpty()) {
+        map.fitBounds(bounds, { padding: 70, maxZoom: 14, duration: 1000 });
+      }
+    } catch {
+      // Style may still be finalizing; styledata/style.load retry will render it cleanly
+    }
+  };
+
+  const mapMountedRef = useRef<boolean>(false);
+
+  // Re-applies both corridor heat lines and active routes across ANY style switch
+  const applyStyleOverlays = (map: maplibregl.Map, fitBounds = false) => {
+    if (!mapMountedRef.current) return;
+    addCorridorsOverlay(map);
+    if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
+      renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds, forceReplace: false });
+    }
+  };
+
+  const applyBasemapStyle = (map: maplibregl.Map, key: BasemapKey) => {
+    activeBasemapRef.current = key;
+    setActiveBasemap(key);
+    // diff: false ensures clean swap between Carto vector styles and inline OSM/ESRI raster styles
+    map.setStyle(BASEMAP_STYLES[key].style as any, { diff: false });
+
+    const reapply = () => applyStyleOverlays(map, false);
+    // Listen to both style.load and styledata, plus short safety ticks for inline raster styles
+    map.once('style.load', reapply);
+    window.setTimeout(reapply, 80);
+    window.setTimeout(reapply, 350);
   };
 
   // Initialize MapLibre GL
   useEffect(() => {
     if (!mapContainerRef.current) return;
+    mapMountedRef.current = true;
 
-    const initialStyle: any = BASEMAP_STYLES[isDark ? 'vector' : 'light'].style;
+    const initialKey: BasemapKey = isDark ? 'vector' : 'light';
+    activeBasemapRef.current = initialKey;
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: initialStyle,
-      center: [77.5946, 12.9716], // Bengaluru, Karnataka, India perspective default
+      style: BASEMAP_STYLES[initialKey].style,
+      center: [77.5946, 12.9716], // Bengaluru, Karnataka, India default
       zoom: 11.0,
-      pitch: 48, // 3D tilted perspective
+      pitch: 48,
       bearing: -10,
       maxPitch: 65,
       minPitch: 0
@@ -230,6 +425,20 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     mapRef.current = map;
+
+    // Permanent idempotent overlay guard whenever any style finishes updating
+    // (guarantees routes stay visible across Dark, Light, Canvas, and Streets modes!)
+    map.on('styledata', () => {
+      applyStyleOverlays(map, false);
+    });
+
+    map.on('style.load', () => {
+      applyStyleOverlays(map, false);
+    });
+
+    map.on('load', () => {
+      applyStyleOverlays(map, activeRoutesRef.current.length > 0);
+    });
 
     // Throttled probe calculation on mouse movement
     let lastProbeTime = 0;
@@ -252,7 +461,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         let level = 'Low';
         let color = '#10B981';
         let status = 'Free Flow';
-        let speed = Math.round(90 - (congestionPct * 0.7));
+        const speed = Math.round(90 - congestionPct * 0.7);
 
         if (congestionPct > 80) {
           level = 'Severe';
@@ -286,9 +495,11 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       }
     });
 
-    // Map click handler for telemetry probe
+    // Map click/tap handler for telemetry probe
     map.on('click', async (e) => {
       const { lng, lat } = e.lngLat;
+      setPinnedCoords({ lat, lng });
+      setCursorCoords({ lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)) });
       try {
         const res = await apiFetch('/api/traffic/probe', {
           method: 'POST',
@@ -305,29 +516,25 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       }
     });
 
-    // Add static prominent corridors overlay once style is loaded
-    map.on('load', () => {
-      addCorridorsOverlay(map);
-      if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
-        renderRoutesOnMap(map, activeRoutesRef.current);
-      }
-    });
-
-    // Error fallback to ESRI Dark Canvas if vector fails
+    // Error fallback to ESRI Canvas if vector fails
     map.on('error', (e) => {
-      if (e?.error?.message?.includes('style') || e?.error?.message?.includes('vector')) {
+      if (
+        (activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'light') &&
+        (e?.error?.message?.includes('style') || e?.error?.message?.includes('vector'))
+      ) {
         console.warn('Switching to ESRI Canvas fallback due to style error:', e.error);
-        map.setStyle(BASEMAP_STYLES.esri.style as any);
-        setActiveBasemap('esri');
+        applyBasemapStyle(map, 'esri');
       }
     });
 
     return () => {
+      mapMountedRef.current = false;
+      clearEndpointMarkers();
       map.remove();
     };
   }, []);
 
-  // Automatically sync basemap with Light/Dark theme switch
+  // Automatically sync basemap with Light/Dark theme switch (without touching Canvas or Streets if user picked them)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -335,34 +542,30 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     const target: BasemapKey = isDark ? 'vector' : 'light';
     if (current === target) return;
     if (current === 'vector' || current === 'light') {
-      setActiveBasemap(target);
-      activeBasemapRef.current = target;
-      map.setStyle(BASEMAP_STYLES[target].style as any);
-      map.once('style.load', () => {
-        addCorridorsOverlay(map);
-        if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
-          renderRoutesOnMap(map, activeRoutesRef.current);
-        }
-      });
+      applyBasemapStyle(map, target);
     }
   }, [isDark]);
 
-  // Handle Dynamic Route Rendering
+  // Handle Dynamic Route Rendering when activeRoutes or selectedRouteId changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !activeRoutes || activeRoutes.length === 0) return;
-
-    if (!map.isStyleLoaded()) {
-      map.once('load', () => renderRoutesOnMap(map, activeRoutes));
-    } else {
-      renderRoutesOnMap(map, activeRoutes);
+    if (!map || !activeRoutes || activeRoutes.length === 0) {
+      clearEndpointMarkers();
+      return;
     }
-  }, [activeRoutes]);
+
+    renderRoutesOnMap(map, activeRoutes, { fitBounds: true, forceReplace: true });
+    const t = window.setTimeout(() => {
+      renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds: false, forceReplace: false });
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [activeRoutes, effectiveSelectedRouteId]);
 
   // Handle selectedLocation flyTo
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedLocation) return;
+    setPinnedCoords({ lat: selectedLocation.lat, lng: selectedLocation.lon });
 
     map.flyTo({
       center: [selectedLocation.lon, selectedLocation.lat],
@@ -382,72 +585,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [selectedLocation]);
 
-  const renderRoutesOnMap = (map: maplibregl.Map, routes: RouteData[]) => {
-    // Remove previous route layers/sources
-    for (let i = 1; i <= 5; i++) {
-      if (map.getLayer(`route-glow-${i}`)) map.removeLayer(`route-glow-${i}`);
-      if (map.getLayer(`route-line-${i}`)) map.removeLayer(`route-line-${i}`);
-      if (map.getSource(`route-source-${i}`)) map.removeSource(`route-source-${i}`);
-    }
-
-    const bounds = new maplibregl.LngLatBounds();
-
-    routes.forEach((route, idx) => {
-      const sourceId = `route-source-${idx + 1}`;
-      const lineLayerId = `route-line-${idx + 1}`;
-      const glowLayerId = `route-glow-${idx + 1}`;
-      
-      const geojson = {
-        type: 'Feature',
-        properties: {
-          color: route.congestion_color || (idx === 0 ? '#10B981' : idx === 1 ? '#F59E0B' : '#EF4444'),
-          name: route.route_name
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: route.coordinates
-        }
-      };
-
-      map.addSource(sourceId, {
-        type: 'geojson',
-        data: geojson as any
-      });
-
-      // Glow layer
-      map.addLayer({
-        id: glowLayerId,
-        type: 'line',
-        source: sourceId,
-        paint: {
-          'line-color': geojson.properties.color,
-          'line-width': route.is_recommended ? 10 : 7,
-          'line-opacity': 0.4,
-          'line-blur': 2
-        }
-      });
-
-      // Line layer
-      map.addLayer({
-        id: lineLayerId,
-        type: 'line',
-        source: sourceId,
-        paint: {
-          'line-color': geojson.properties.color,
-          'line-width': route.is_recommended ? 5.5 : 3.5,
-          'line-opacity': 0.95
-        }
-      });
-
-      // Extend bounds
-      route.coordinates.forEach(([lng, lat]) => bounds.extend([lng, lat]));
-    });
-
-    if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: 60, maxZoom: 14, duration: 1200 });
-    }
-  };
-
   const toggleTilt = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -458,131 +595,257 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   const switchBasemap = (key: BasemapKey) => {
     const map = mapRef.current;
-    if (!map || key === activeBasemap) return;
-    setActiveBasemap(key);
-    map.setStyle(BASEMAP_STYLES[key].style as any);
-    map.once('style.load', () => {
-      addCorridorsOverlay(map);
-      if (activeRoutesRef.current && activeRoutesRef.current.length > 0) {
-        renderRoutesOnMap(map, activeRoutesRef.current);
-      }
-    });
+    if (!map || key === activeBasemapRef.current) return;
+    applyBasemapStyle(map, key);
   };
 
+  const handleSelectRoutePill = (routeId: string) => {
+    setInternalSelectedRouteId(routeId);
+    if (onSelectRoute) onSelectRoute(routeId);
+  };
+
+  const activeRoute =
+    activeRoutes.find((r) => r.route_id === effectiveSelectedRouteId) ||
+    activeRoutes.find((r) => r.is_recommended) ||
+    activeRoutes[0] ||
+    null;
+
+  const gmapsNavigateUrl = activeRoute
+    ? buildGoogleMapsDirectionsUrl(activeRoute, originLabel, destinationLabel, true)
+    : null;
+  const gmapsPreviewUrl = activeRoute
+    ? buildGoogleMapsDirectionsUrl(activeRoute, originLabel, destinationLabel, false)
+    : null;
+  const gmapsLocationUrl = pinnedCoords
+    ? buildGoogleMapsLocationUrl(pinnedCoords.lat, pinnedCoords.lng)
+    : buildGoogleMapsLocationUrl(12.9716, 77.5946);
+
   return (
-    <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 dark:border-cyan-500/25 shadow-elevated bg-navy-900`}>
-      {/* 3D Map canvas */}
-      <div ref={mapContainerRef} className="w-full h-full" />
+    <div className="space-y-3">
+      {/* Interactive 3D Map Card */}
+      <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 dark:border-cyan-500/25 shadow-elevated bg-navy-900`}>
+        <div ref={mapContainerRef} className="w-full h-full" />
 
-      {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
-      <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-        <div className="pointer-events-auto space-y-1.5 sm:space-y-2 max-w-full sm:max-w-[340px]">
-          <div className="bg-navy-900/95 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
-            <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-200 dark:border-slate-700/50 gap-2">
-              <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
-                <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" /> Traffic Heat Map
-              </span>
-              <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap shrink-0">
-                <span className="sm:hidden">3D</span>
-                <span className="hidden sm:inline">3D Tilted View</span>
-              </span>
+        {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
+        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+          <div className="pointer-events-auto space-y-1.5 sm:space-y-2 max-w-full sm:max-w-[340px]">
+            <div className="bg-navy-900/95 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
+              <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-200 dark:border-slate-700/50 gap-2">
+                <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
+                  <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" /> Traffic Heat Map
+                </span>
+                <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap shrink-0">
+                  <span className="sm:hidden">3D</span>
+                  <span className="hidden sm:inline">3D Tilted View</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
+                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
+                  <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
+                </div>
+                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
+                  <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
+                </div>
+                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
+                  <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
+                </div>
+                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
+                  <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
-              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
-                <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
-                <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
-                <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
-                <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
-              </div>
+
+            {/* Quick Basemap Switcher */}
+            <div className="bg-navy-900/95 backdrop-blur-md p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
+              {(['vector', 'light', 'esri', 'osm'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => switchBasemap(key)}
+                  className={`px-2 sm:px-2.5 py-1 rounded transition-all font-semibold whitespace-nowrap ${
+                    activeBasemap === key
+                      ? 'bg-cyan-100 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-500/40 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {BASEMAP_STYLES[key].label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Quick Basemap Switcher */}
-          <div className="bg-navy-900/90 backdrop-blur-md p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
-            {(['vector', 'light', 'esri', 'osm'] as const).map((key) => (
-              <button
-                key={key}
-                onClick={() => switchBasemap(key)}
-                className={`px-2 sm:px-2.5 py-1 rounded transition-all font-semibold whitespace-nowrap ${
-                  activeBasemap === key
-                    ? 'bg-cyan-100 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-500/40 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {BASEMAP_STYLES[key].label}
-              </button>
-            ))}
-          </div>
+          {/* Perspective Tilt Control */}
+          <button
+            type="button"
+            onClick={toggleTilt}
+            className="pointer-events-auto self-start sm:self-auto bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
+            title="Toggle 3D Perspective Tilt"
+          >
+            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Tilt: {tiltAngle}°</span>
+          </button>
         </div>
 
-        {/* Perspective Tilt Control */}
-        <button
-          onClick={toggleTilt}
-          className="pointer-events-auto self-start sm:self-auto bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
-          title="Toggle 3D Perspective Tilt"
-        >
-          <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-          <span>Tilt: {tiltAngle}°</span>
-        </button>
-      </div>
-
-      {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
-      <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/40 text-cyan-600 dark:text-cyan-400 shrink-0">
-            <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
-            <div className="text-slate-900 dark:text-slate-200 font-mono font-medium truncate tabular-nums">
-              {cursorCoords
-                ? `${Math.abs(cursorCoords.lat)}° ${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng)}° ${cursorCoords.lng >= 0 ? 'E' : 'W'}`
-                : 'Tap or hover map to inspect'}
+        {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
+        <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/40 text-cyan-600 dark:text-cyan-400 shrink-0">
+              <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
+              <div className="text-slate-900 dark:text-slate-200 font-mono font-medium truncate tabular-nums">
+                {cursorCoords
+                  ? `${Math.abs(cursorCoords.lat)}° ${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng)}° ${cursorCoords.lng >= 0 ? 'E' : 'W'}`
+                  : 'Tap or hover map to inspect'}
+              </div>
             </div>
           </div>
+
+          {hoverInfo ? (
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap tabular-nums">
+              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3 min-w-0">
+                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
+                <span className="text-cyan-700 dark:text-cyan-300 font-semibold truncate block">{hoverInfo.roadName}</span>
+              </div>
+              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
+                <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
+              </div>
+              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
+                <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
+              </div>
+              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
+                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
+                <span
+                  className="inline-block px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-slate-950"
+                  style={{ backgroundColor: hoverInfo.color }}
+                >
+                  {hoverInfo.congestionPct}% ({hoverInfo.level})
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="text-slate-500 dark:text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-500 animate-pulse shrink-0" />
+              <span>Tap or hover roads to view speed and congestion</span>
+            </div>
+          )}
         </div>
-
-        {hoverInfo ? (
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap tabular-nums">
-            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3 min-w-0">
-              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
-              <span className="text-cyan-700 dark:text-cyan-300 font-semibold truncate block">{hoverInfo.roadName}</span>
-            </div>
-            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
-              <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
-            </div>
-            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
-              <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
-            </div>
-            <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-              <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
-              <span
-                className="inline-block px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-slate-950"
-                style={{ backgroundColor: hoverInfo.color }}
-              >
-                {hoverInfo.congestionPct}% ({hoverInfo.level})
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="text-slate-500 dark:text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-500 animate-pulse shrink-0" />
-            <span>Tap or hover roads to view speed and congestion</span>
-          </div>
-        )}
       </div>
+
+      {/* Direct Google Maps Navigation Bar (Directly Below Map) */}
+      {activeRoute && gmapsNavigateUrl && gmapsPreviewUrl ? (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-navy-850 border border-slate-200 dark:border-slate-700/80 shadow-sm space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <span className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-500/40 shrink-0">
+                <Navigation className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-bold font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    Google Maps Live Navigation
+                  </span>
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[9px] font-bold text-slate-950 uppercase"
+                    style={{ backgroundColor: activeRoute.congestion_color }}
+                  >
+                    {activeRoute.congestion_level} ({activeRoute.congestion_percentage}%)
+                  </span>
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate mt-0.5">
+                  {activeRoute.route_name}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                  {originLabel && destinationLabel ? `${originLabel} → ${destinationLabel} • ` : ''}
+                  {activeRoute.distance_km} km
+                  {activeRoute.predicted_duration_minutes ? ` • Est. ${activeRoute.predicted_duration_minutes} min` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              <a
+                href={gmapsNavigateUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="justify-center bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-sm flex items-center gap-2 whitespace-nowrap active:scale-[0.98]"
+              >
+                <Navigation className="w-4 h-4 shrink-0" />
+                <span>Start in Google Maps</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-90" />
+              </a>
+              <a
+                href={gmapsPreviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="justify-center bg-navy-900 hover:bg-navy-800 border border-slate-300 dark:border-slate-700 hover:border-cyan-500/60 text-slate-800 dark:text-slate-200 font-semibold px-3.5 py-2.5 rounded-xl text-xs transition-all flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                <span>View Directions</span>
+              </a>
+            </div>
+          </div>
+
+          {activeRoutes.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-2.5 border-t border-slate-200/80 dark:border-slate-800">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                Select Route:
+              </span>
+              {activeRoutes.map((r, i) => {
+                const isCurrent = r.route_id === activeRoute.route_id;
+                return (
+                  <button
+                    key={r.route_id}
+                    type="button"
+                    onClick={() => handleSelectRoutePill(r.route_id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all flex items-center gap-1.5 ${
+                      isCurrent
+                        ? 'bg-cyan-600 text-white shadow-sm'
+                        : 'bg-navy-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-cyan-500/60'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: r.congestion_color }}
+                    />
+                    <span>Route {i + 1}</span>
+                    {r.is_recommended && <span title="Recommended">★</span>}
+                    <span className="opacity-80 tabular-nums">{r.distance_km} km</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="p-3 sm:p-3.5 rounded-2xl bg-navy-850 border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+            <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="truncate">
+              {pinnedCoords
+                ? `Selected point: ${pinnedCoords.lat.toFixed(4)}, ${pinnedCoords.lng.toFixed(4)}`
+                : 'Tap any road on the map or run a route prediction to launch Google Maps directly.'}
+            </span>
+          </div>
+          <a
+            href={gmapsLocationUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="justify-center bg-navy-900 hover:bg-navy-800 border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 text-slate-800 dark:text-slate-200 font-semibold px-3.5 py-2 rounded-xl text-xs transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Navigation className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Open in Google Maps</span>
+            <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+          </a>
+        </div>
+      )}
     </div>
   );
 };

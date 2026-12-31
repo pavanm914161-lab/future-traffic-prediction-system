@@ -4,6 +4,7 @@ import { useTheme } from '../context/ThemeContext';
 import { db } from '../firebase';
 import { collection, addDoc } from 'firebase/firestore';
 import { apiFetch } from '../api';
+import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps';
 import {
   TrendingUp,
   Search,
@@ -13,7 +14,9 @@ import {
   MapPin,
   CheckCircle2,
   AlertTriangle,
-  Layers
+  Layers,
+  Navigation,
+  ExternalLink
 } from 'lucide-react';
 import {
   Line,
@@ -28,7 +31,7 @@ import {
 } from 'recharts';
 
 interface FuturePredictionViewProps {
-  onPredictionComplete: (routes: any[], queryInfo: any) => void;
+  onPredictionComplete: (routes: any[], queryInfo: any, selectedRouteId?: string) => void;
 }
 
 export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
@@ -344,9 +347,9 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
                     key={route.route_id}
                     onClick={() => {
                       setSelectedRouteId(route.route_id);
-                      onPredictionComplete(predictionResult.routes, predictionResult.query);
+                      onPredictionComplete(predictionResult.routes, predictionResult.query, route.route_id);
                     }}
-                    className={`cursor-pointer rounded-2xl p-5 ui-card relative transition-all ${
+                    className={`cursor-pointer rounded-2xl p-5 ui-card relative transition-all flex flex-col justify-between gap-3 ${
                       isRecommended
                         ? 'border-emerald-500/70 ring-1 ring-emerald-500/20'
                         : isSelected
@@ -360,37 +363,58 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
                       </span>
                     )}
 
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">{route.route_name}</span>
-                      <span
-                        className="px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-950 uppercase shrink-0"
-                        style={{ backgroundColor: route.congestion_color }}
-                      >
-                        {route.congestion_level}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 line-clamp-2">{route.description}</p>
-
-                    <div className="grid grid-cols-2 gap-3 text-xs bg-navy-850 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
-                      <div>
-                        <span className="text-slate-500 text-[10px] block">Distance</span>
-                        <span className="text-slate-900 dark:text-slate-100 font-semibold tabular-nums">{route.distance_km} km</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 text-[10px] block">Predicted Travel Time</span>
-                        <span className="text-cyan-700 dark:text-cyan-300 font-semibold tabular-nums">{route.predicted_duration_minutes} min</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 text-[10px] block">Predicted Speed</span>
-                        <span className="text-slate-900 dark:text-slate-100 font-semibold tabular-nums">{route.predicted_speed_kmh} km/h</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 text-[10px] block">Congestion Index</span>
-                        <span className="font-bold tabular-nums" style={{ color: route.congestion_color }}>
-                          {route.congestion_percentage}%
+                    <div>
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">{route.route_name}</span>
+                        <span
+                          className="px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-950 uppercase shrink-0"
+                          style={{ backgroundColor: route.congestion_color }}
+                        >
+                          {route.congestion_level}
                         </span>
                       </div>
+
+                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">{route.description}</p>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-3 text-xs bg-navy-850 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
+                        <div>
+                          <span className="text-slate-500 text-[10px] block">Distance</span>
+                          <span className="text-slate-900 dark:text-slate-100 font-semibold tabular-nums">{route.distance_km} km</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 text-[10px] block">Predicted Travel Time</span>
+                          <span className="text-cyan-700 dark:text-cyan-300 font-semibold tabular-nums">{route.predicted_duration_minutes} min</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 text-[10px] block">Predicted Speed</span>
+                          <span className="text-slate-900 dark:text-slate-100 font-semibold tabular-nums">{route.predicted_speed_kmh} km/h</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 text-[10px] block">Congestion Index</span>
+                          <span className="font-bold tabular-nums" style={{ color: route.congestion_color }}>
+                            {route.congestion_percentage}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <a
+                        href={buildGoogleMapsDirectionsUrl(
+                          route,
+                          predictionResult.query.start_location,
+                          predictionResult.query.destination,
+                          true
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full justify-center py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-semibold text-xs flex items-center gap-1.5 transition-all"
+                      >
+                        <Navigation className="w-3.5 h-3.5 shrink-0" />
+                        <span>Open in Google Maps</span>
+                        <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                      </a>
                     </div>
                   </div>
                 );
@@ -455,7 +479,7 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
 
             {/* 15-Day Detailed Table */}
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
+              <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
                 <thead className="bg-navy-850 text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-3">Day</th>

@@ -22,6 +22,8 @@ export const App: React.FC = () => {
   // Shared state for map and views
   const [selectedLocationData, setSelectedLocationData] = useState<any>(null);
   const [activeRoutes, setActiveRoutes] = useState<any[]>([]);
+  const [activeQuery, setActiveQuery] = useState<{ start_location?: string; destination?: string } | null>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
 
   if (loading) {
     return (
@@ -59,8 +61,15 @@ export const App: React.FC = () => {
     }
   };
 
-  const handlePredictionComplete = (routes: any[], _queryInfo: any) => {
+  const handlePredictionComplete = (routes: any[], queryInfo: any, chosenRouteId?: string) => {
     setActiveRoutes(routes);
+    if (queryInfo) setActiveQuery(queryInfo);
+    const nextSelected =
+      chosenRouteId ||
+      routes.find((r) => r.is_recommended)?.route_id ||
+      routes[0]?.route_id ||
+      null;
+    setSelectedRouteId(nextSelected);
   };
 
   return (
@@ -123,6 +132,10 @@ export const App: React.FC = () => {
               <InteractiveMap
                 onLocationSelect={(data) => setSelectedLocationData(data)}
                 activeRoutes={activeRoutes}
+                originLabel={activeQuery?.start_location}
+                destinationLabel={activeQuery?.destination}
+                selectedRouteId={selectedRouteId}
+                onSelectRoute={setSelectedRouteId}
                 heightClass="h-[440px] sm:h-[520px] lg:h-[560px]"
               />
 
@@ -157,7 +170,14 @@ export const App: React.FC = () => {
                   <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
                     <Layers className="w-4 h-4 text-cyan-600 dark:text-cyan-400" /> 3D Map Route Visualization Overlay
                   </h3>
-                  <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[400px] sm:h-[480px]" />
+                  <InteractiveMap
+                    activeRoutes={activeRoutes}
+                    originLabel={activeQuery?.start_location}
+                    destinationLabel={activeQuery?.destination}
+                    selectedRouteId={selectedRouteId}
+                    onSelectRoute={setSelectedRouteId}
+                    heightClass="h-[400px] sm:h-[480px]"
+                  />
                 </div>
               )}
             </div>
@@ -168,9 +188,20 @@ export const App: React.FC = () => {
             <div className="space-y-4 sm:space-y-6 animate-fade-up">
               <RouteComparisonView
                 initialRoutes={activeRoutes}
-                onSelectRoute={(r) => setActiveRoutes([r])}
+                onSelectRoute={(r, allRoutes, query) => {
+                  if (allRoutes && allRoutes.length > 0) setActiveRoutes(allRoutes);
+                  if (query) setActiveQuery(query);
+                  setSelectedRouteId(r.route_id);
+                }}
               />
-              <InteractiveMap activeRoutes={activeRoutes} heightClass="h-[400px] sm:h-[460px]" />
+              <InteractiveMap
+                activeRoutes={activeRoutes}
+                originLabel={activeQuery?.start_location}
+                destinationLabel={activeQuery?.destination}
+                selectedRouteId={selectedRouteId}
+                onSelectRoute={setSelectedRouteId}
+                heightClass="h-[400px] sm:h-[460px]"
+              />
             </div>
           )}
 

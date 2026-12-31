@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../api';
-import { GitCompare, CheckCircle2, AlertTriangle, Zap } from 'lucide-react';
+import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps';
+import { GitCompare, CheckCircle2, AlertTriangle, Zap, Navigation, ExternalLink } from 'lucide-react';
 
 interface RouteComparisonViewProps {
   initialRoutes?: any[];
-  onSelectRoute?: (route: any) => void;
+  onSelectRoute?: (route: any, allRoutes?: any[], query?: { start_location: string; destination: string }) => void;
 }
 
 export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
@@ -80,8 +81,14 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
       });
       if (!res.ok) throw new Error(`Route service returned HTTP ${res.status}`);
       const data = await res.json();
-      setRoutes(data.routes || []);
-      setSelectedId(data.recommended_route_id || data.routes?.[0]?.route_id || 'route_1');
+      const fetched = data.routes || [];
+      setRoutes(fetched);
+      const recId = data.recommended_route_id || fetched[0]?.route_id || 'route_1';
+      setSelectedId(recId);
+      const recRoute = fetched.find((r: any) => r.route_id === recId) || fetched[0];
+      if (onSelectRoute && recRoute) {
+        onSelectRoute(recRoute, fetched, data.query);
+      }
     } catch (err: any) {
       console.warn('Route search error:', err);
       setErrorMsg(err?.message || 'Unable to compute routes right now. Please try again.');
@@ -149,15 +156,16 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
         {routes.map((route) => {
           const isSelected = route.route_id === selectedId;
           const isRec = route.is_recommended;
+          const gmapsUrl = buildGoogleMapsDirectionsUrl(route, start, dest, true);
 
           return (
             <div
               key={route.route_id}
               onClick={() => {
                 setSelectedId(route.route_id);
-                if (onSelectRoute) onSelectRoute(route);
+                if (onSelectRoute) onSelectRoute(route, routes, { start_location: start, destination: dest });
               }}
-              className={`cursor-pointer rounded-2xl p-5 ui-card transition-all relative flex flex-col justify-between ${
+              className={`cursor-pointer rounded-2xl p-5 ui-card transition-all relative flex flex-col justify-between gap-4 ${
                 isRec
                   ? 'border-emerald-500/70 ring-1 ring-emerald-500/20'
                   : isSelected
@@ -181,34 +189,48 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
                 </div>
 
                 <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 mb-1 leading-snug">{route.route_name}</h4>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">{route.description}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">{route.description}</p>
               </div>
 
-              <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Total Distance:</span>
-                  <span className="text-slate-900 dark:text-slate-200 font-semibold">{route.distance_km} km</span>
+              <div className="space-y-3">
+                <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Total Distance:</span>
+                    <span className="text-slate-900 dark:text-slate-200 font-semibold">{route.distance_km} km</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Free Flow Time:</span>
+                    <span className="text-slate-700 dark:text-slate-300 font-mono">{route.baseline_duration_minutes} min</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Predicted Time:</span>
+                    <span className="text-cyan-700 dark:text-cyan-300 font-bold font-mono">{route.predicted_duration_minutes} min</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Predicted Delay:</span>
+                    <span className="font-bold text-red-600 dark:text-red-400 font-mono">
+                      +{Math.max(0, Math.round((route.predicted_duration_minutes - route.baseline_duration_minutes) * 10) / 10)} min
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Congestion:</span>
+                    <span className="font-bold font-mono" style={{ color: route.congestion_color }}>
+                      {route.congestion_percentage}%
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Free Flow Time:</span>
-                  <span className="text-slate-700 dark:text-slate-300 font-mono">{route.baseline_duration_minutes} min</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Predicted Time:</span>
-                  <span className="text-cyan-700 dark:text-cyan-300 font-bold font-mono">{route.predicted_duration_minutes} min</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Predicted Delay:</span>
-                  <span className="font-bold text-red-600 dark:text-red-400 font-mono">
-                    +{Math.max(0, Math.round((route.predicted_duration_minutes - route.baseline_duration_minutes) * 10) / 10)} min
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Congestion:</span>
-                  <span className="font-bold font-mono" style={{ color: route.congestion_color }}>
-                    {route.congestion_percentage}%
-                  </span>
-                </div>
+
+                <a
+                  href={gmapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full justify-center py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-semibold text-xs flex items-center gap-1.5 transition-all"
+                >
+                  <Navigation className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open in Google Maps</span>
+                  <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                </a>
               </div>
             </div>
           );
