@@ -125,9 +125,19 @@ html.dark .leaflet-container {
   background-color: #0b1120 !important;
 }
 
-/* Crisp hardware-composited tile transitions without blank flashes */
+/* Crisp 1:1 raster rendering: avoid permanent will-change GPU blur on Android Chrome */
 .leaflet-tile {
-  will-change: opacity;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* Vivid, haze-free satellite & street base imagery (applied ONLY to imagery, never labels/routes!) */
+.leaflet-pane.leaflet-imageryPane-pane {
+  filter: contrast(1.13) saturate(1.18) brightness(1.03);
+}
+
+/* Keep road names, highway shields, and city labels ultra-sharp */
+.leaflet-pane.leaflet-labelsPane-pane {
+  filter: contrast(1.12) saturate(1.08);
 }
 
 /* Leaflet Popup Theme-Aware Styling */

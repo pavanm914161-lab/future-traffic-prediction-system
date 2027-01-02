@@ -68,10 +68,13 @@ interface InteractiveMapProps {
 
 interface TileSpec {
   url: string;
+  fallbackUrl?: string;
   maxNativeZoom: number;
   maxZoom: number;
   attribution: string;
   opacity?: number;
+  pane: 'imageryPane' | 'labelsPane';
+  allowRetina?: boolean;
 }
 
 interface BasemapConfig {
@@ -83,35 +86,45 @@ interface BasemapConfig {
 }
 
 const LAYER_STORAGE_KEY = 'future_traffic_map_layer';
+const HD_STORAGE_KEY = 'future_traffic_map_hd';
 const ESRI_ATTR = 'Tiles &copy; Esri, Maxar &mdash; OSM';
 
-// Google-Maps-style Hybrid Satellite default: crisp imagery + yellow/orange road shields + city/state/town labels!
-// Zero API key, zero watermark, fast ArcGIS CDN tiles verified HTTP 200 through z=18 across India.
+// HD Hybrid Satellite default: Esri World Imagery Clarity (dramatically sharper, zero haze across India!)
+// with instant fallback to standard World_Imagery for z=18-19 rooftop tiles where Clarity returns 404.
+// Only pure imagery uses detectRetina so road names & highway shields stay crisp and FULL-SIZE on phones!
 const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
   esri: {
     label: 'Hybrid',
-    description: 'Satellite + roads & labels',
+    description: 'HD Satellite + roads & labels',
     swatch: 'linear-gradient(135deg, #1d4ed8 0%, #166534 55%, #a16207 100%)',
     darkCasing: true,
     layers: [
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 18,
+        url: 'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 19,
         maxZoom: 20,
-        attribution: ESRI_ATTR
+        attribution: ESRI_ATTR,
+        pane: 'imageryPane',
+        allowRetina: true
       },
       {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 18,
         maxZoom: 20,
         attribution: '',
-        opacity: 0.9
+        opacity: 0.96,
+        pane: 'labelsPane',
+        allowRetina: false
       },
       {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 18,
+        maxNativeZoom: 17,
         maxZoom: 20,
-        attribution: ''
+        attribution: '',
+        opacity: 1,
+        pane: 'labelsPane',
+        allowRetina: false
       }
     ]
   },
@@ -125,7 +138,9 @@ const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 17,
         maxZoom: 20,
-        attribution: ESRI_ATTR
+        attribution: ESRI_ATTR,
+        pane: 'imageryPane',
+        allowRetina: false
       }
     ]
   },
@@ -139,7 +154,9 @@ const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 17,
         maxZoom: 20,
-        attribution: ESRI_ATTR
+        attribution: ESRI_ATTR,
+        pane: 'imageryPane',
+        allowRetina: false
       }
     ]
   },
@@ -153,13 +170,17 @@ const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 16,
         maxZoom: 20,
-        attribution: ESRI_ATTR
+        attribution: ESRI_ATTR,
+        pane: 'imageryPane',
+        allowRetina: false
       },
       {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 16,
         maxZoom: 20,
-        attribution: ''
+        attribution: '',
+        pane: 'labelsPane',
+        allowRetina: false
       }
     ]
   }
@@ -344,6 +365,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const [is3DTilt, setIs3DTilt] = useState(false);
   const [isLayersOpen, setIsLayersOpen] = useState(false);
   const [isLegendOpen, setIsLegendOpen] = useState(false);
+  const [hdMode, setHdMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(HD_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const hdModeRef = useRef<boolean>(hdMode);
+  hdModeRef.current = hdMode;
 
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
@@ -384,7 +415,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     localStorage.removeItem('future_traffic_custom_provider');
   }, []);
 
-  const mountBasemapLayers = (key: BasemapKey) => {
+  const mountBasemapLayers = (key: BasemapKey, enableHd = hdModeRef.current) => {
     const map = mapRef.current;
     const tileGroup = tileGroupRef.current;
     if (!map || !tileGroup) return;
@@ -407,7 +438,9 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         keepBuffer: 4,
         updateWhenIdle: false,
         updateWhenZooming: true,
-        opacity: spec.opacity ?? 1
+        opacity: spec.opacity ?? 1,
+        pane: spec.pane,
+        detectRetina: Boolean(spec.allowRetina && enableHd)
       });
 
       if (idx === 0) {
@@ -428,15 +461,30 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       }
 
       layer.on('tileerror', (evt: L.TileErrorEvent) => {
-        const img = evt.tile as HTMLImageElement & { _ftRetried?: boolean };
-        if (!img || img._ftRetried || !img.src) return;
-        img._ftRetried = true;
-        const origSrc = img.src;
-        window.setTimeout(() => {
-          if (img.isConnected) {
-            img.src = origSrc.includes('?') ? `${origSrc}&r=1` : `${origSrc}?r=1`;
-          }
-        }, 1600);
+        const img = evt.tile as HTMLImageElement & { _ftStage?: number };
+        if (!img || !img.src) return;
+        const stage = img._ftStage ?? 0;
+
+        // Instant seamless fallback from Esri Clarity (404 at z>=18 in smaller towns) to World_Imagery
+        if (stage === 0 && spec.fallbackUrl && img.src.includes('clarity.maptiles.arcgis.com')) {
+          img._ftStage = 1;
+          img.src = img.src.replace(
+            'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/',
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/'
+          );
+          return;
+        }
+
+        // Single delayed retry for transient mobile network drops
+        if (stage < 2) {
+          img._ftStage = 2;
+          const origSrc = img.src;
+          window.setTimeout(() => {
+            if (img.isConnected) {
+              img.src = origSrc.includes('?') ? `${origSrc}&r=1` : `${origSrc}?r=1`;
+            }
+          }, 1400);
+        }
       });
 
       layer.addTo(tileGroup);
@@ -455,12 +503,20 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       zoom: isNarrow ? 4 : 5,
       minZoom: 3,
       maxZoom: 20,
+      zoomSnap: 1,
+      zoomDelta: 1,
       zoomControl: false,
       attributionControl: true,
       preferCanvas: false,
       worldCopyJump: false
     });
 
+    // Separate panes so vivid contrast/saturation boosts ONLY imagery — never road labels or routes
+    const imageryPane = map.createPane('imageryPane');
+    imageryPane.style.zIndex = '200';
+    const labelsPane = map.createPane('labelsPane');
+    labelsPane.style.zIndex = '390';
+    labelsPane.style.pointerEvents = 'none';
     const corridorPane = map.createPane('corridorPane');
     corridorPane.style.zIndex = '410';
     const routePane = map.createPane('routePane');
@@ -982,6 +1038,18 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     mountBasemapLayers(key);
   };
 
+  const toggleHdMode = () => {
+    const next = !hdModeRef.current;
+    hdModeRef.current = next;
+    setHdMode(next);
+    try {
+      localStorage.setItem(HD_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+    mountBasemapLayers(activeBasemapRef.current, next);
+  };
+
   const handleSelectRoutePill = (routeId: string) => {
     setInternalSelectedRouteId(routeId);
     if (onSelectRoute) onSelectRoute(routeId);
@@ -1027,7 +1095,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         </div>
 
         {/* Top-Left Compact Traffic Legend Pill (Leaves 90%+ of Hybrid Satellite unobstructed!) */}
-        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-[600] flex flex-col items-start gap-1.5 max-w-[230px]">
+        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-[600] flex flex-col items-start gap-1.5 max-w-[240px]">
           <div className="bg-slate-900/80 backdrop-blur-md rounded-full border border-white/20 shadow-lg overflow-hidden">
             <button
               type="button"
@@ -1037,6 +1105,11 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             >
               <Activity className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span>{BASEMAP_CONFIGS[activeBasemap].label}</span>
+              {activeBasemap === 'esri' && hdMode && (
+                <span className="px-1 py-0.2 rounded bg-cyan-500/25 border border-cyan-400/50 text-[8.5px] font-extrabold text-cyan-300 leading-tight">
+                  HD
+                </span>
+              )}
               <span className="text-white/40">•</span>
               <span className="text-[10px] text-slate-200">Legend</span>
               {isLegendOpen ? (
@@ -1095,7 +1168,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             </button>
 
             {isLayersOpen && (
-              <div className="absolute right-12 top-0 w-52 bg-slate-900/95 backdrop-blur-md rounded-2xl border border-white/20 shadow-2xl p-2 space-y-1">
+              <div className="absolute right-12 top-0 w-56 bg-slate-900/95 backdrop-blur-md rounded-2xl border border-white/20 shadow-2xl p-2 space-y-1">
                 <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                   <span>Map Type</span>
                   <button
@@ -1133,6 +1206,27 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                     </button>
                   );
                 })}
+                <div className="pt-1.5 mt-1 border-t border-white/15">
+                  <button
+                    type="button"
+                    onClick={toggleHdMode}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-white/10 transition-all"
+                  >
+                    <span>
+                      <span className="block text-[11px] font-bold text-white">HD Retina Clarity</span>
+                      <span className="block text-[9.5px] text-slate-400">2x sharper satellite (uses more data)</span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        hdMode
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'bg-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {hdMode ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
