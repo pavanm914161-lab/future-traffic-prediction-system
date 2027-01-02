@@ -16,7 +16,9 @@ import {
   LocateFixed,
   ChevronDown,
   ChevronUp,
-  Loader2
+  Loader2,
+  Check,
+  Box
 } from 'lucide-react';
 
 export interface PoiMarker {
@@ -44,7 +46,7 @@ interface RouteData {
   is_recommended?: boolean;
 }
 
-type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
+type BasemapKey = 'esri' | 'osm' | 'light' | 'vector';
 
 interface InteractiveMapProps {
   onLocationSelect?: (info: any) => void;
@@ -58,6 +60,8 @@ interface InteractiveMapProps {
   showCorridors?: boolean;
   poiMarkers?: PoiMarker[];
   gpsLocation?: { lat: number; lon: number; accuracy?: number } | null;
+  onRequestGps?: () => void;
+  isTrackingGps?: boolean;
   defaultBasemap?: BasemapKey;
   onClearRoutes?: () => void;
 }
@@ -72,79 +76,100 @@ interface TileSpec {
 
 interface BasemapConfig {
   label: string;
+  description: string;
+  swatch: string;
   darkCasing: boolean;
   layers: TileSpec[];
 }
 
-// Fast, watermark-free, API-key-free Esri raster tiles (~7-36 KB JPEG/PNG vs ~150 KB vector PBFs).
-// Works reliably on slow mobile networks (15-25 KB/s) with zero WebGL glitches on Android GPUs.
-const ESRI_ATTR = 'Tiles &copy; Esri &mdash; OSM contributors';
+const LAYER_STORAGE_KEY = 'future_traffic_map_layer';
+const ESRI_ATTR = 'Tiles &copy; Esri, Maxar &mdash; OSM';
+
+// Google-Maps-style Hybrid Satellite default: crisp imagery + yellow/orange road shields + city/state/town labels!
+// Zero API key, zero watermark, fast ArcGIS CDN tiles verified HTTP 200 through z=18 across India.
 const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
-  vector: {
-    label: 'Dark',
+  esri: {
+    label: 'Hybrid',
+    description: 'Satellite + roads & labels',
+    swatch: 'linear-gradient(135deg, #1d4ed8 0%, #166534 55%, #a16207 100%)',
     darkCasing: true,
     layers: [
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 16,
-        maxZoom: 19,
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 18,
+        maxZoom: 20,
         attribution: ESRI_ATTR
       },
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 16,
-        maxZoom: 19,
-        attribution: ''
-      }
-    ]
-  },
-  light: {
-    label: 'Light',
-    darkCasing: false,
-    layers: [
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 18,
+        maxZoom: 20,
+        attribution: '',
+        opacity: 0.9
+      },
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 17,
-        maxZoom: 19,
-        attribution: ESRI_ATTR
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 18,
+        maxZoom: 20,
+        attribution: ''
       }
     ]
   },
   osm: {
     label: 'Streets',
+    description: 'Detailed highways & streets',
+    swatch: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 55%, #93c5fd 100%)',
     darkCasing: false,
     layers: [
       {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
         maxNativeZoom: 17,
-        maxZoom: 19,
+        maxZoom: 20,
         attribution: ESRI_ATTR
       }
     ]
   },
-  esri: {
-    label: 'Satellite',
+  light: {
+    label: 'Light',
+    description: 'Clean terrain & boundaries',
+    swatch: 'linear-gradient(135deg, #f8fafc 0%, #cbd5e1 60%, #bae6fd 100%)',
+    darkCasing: false,
+    layers: [
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        maxZoom: 20,
+        attribution: ESRI_ATTR
+      }
+    ]
+  },
+  vector: {
+    label: 'Dark',
+    description: 'Low-glare night mode',
+    swatch: 'linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #334155 100%)',
     darkCasing: true,
     layers: [
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 17,
-        maxZoom: 19,
-        attribution: 'Tiles &copy; Esri, Maxar, Earthstar Geographics'
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 16,
+        maxZoom: 20,
+        attribution: ESRI_ATTR
       },
       {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-        maxNativeZoom: 17,
-        maxZoom: 19,
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 16,
+        maxZoom: 20,
         attribution: ''
       }
     ]
   }
 };
 
+const LAYER_ORDER: BasemapKey[] = ['esri', 'osm', 'light', 'vector'];
+
 const INDIA_BOUNDS: L.LatLngBoundsExpression = [
-  [6.7, 68.1], // Southwest India (Gujarat / Kerala / Kanyakumari)
-  [35.8, 97.4] // Northeast / North India (Ladakh / Arunachal Pradesh)
+  [6.7, 68.1],
+  [35.8, 97.4]
 ];
 
 const STATIC_INDIA_CORRIDORS: Array<{
@@ -257,16 +282,26 @@ function toLatLngs(coords: number[][]): L.LatLngTuple[] {
   return out;
 }
 
+function readStoredLayer(fallback: BasemapKey): BasemapKey {
+  try {
+    const saved = localStorage.getItem(LAYER_STORAGE_KEY) as BasemapKey | null;
+    if (saved && saved in BASEMAP_CONFIGS) return saved;
+  } catch {
+    // Storage unavailable
+  }
+  return fallback;
+}
+
 function getIndiaPadding(isNarrow: boolean): { paddingTopLeft: L.PointTuple; paddingBottomRight: L.PointTuple } {
   return isNarrow
-    ? { paddingTopLeft: [16, 82], paddingBottomRight: [24, 108] }
-    : { paddingTopLeft: [48, 86], paddingBottomRight: [48, 96] };
+    ? { paddingTopLeft: [14, 52], paddingBottomRight: [46, 62] }
+    : { paddingTopLeft: [44, 58], paddingBottomRight: [66, 68] };
 }
 
 function getRoutePadding(isNarrow: boolean): { paddingTopLeft: L.PointTuple; paddingBottomRight: L.PointTuple } {
   return isNarrow
-    ? { paddingTopLeft: [34, 102], paddingBottomRight: [44, 118] }
-    : { paddingTopLeft: [70, 104], paddingBottomRight: [70, 112] };
+    ? { paddingTopLeft: [32, 62], paddingBottomRight: [56, 76] }
+    : { paddingTopLeft: [68, 68], paddingBottomRight: [80, 80] };
 }
 
 export const InteractiveMap: React.FC<InteractiveMapProps> = ({
@@ -281,6 +316,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   showCorridors = true,
   poiMarkers = [],
   gpsLocation = null,
+  onRequestGps,
+  isTrackingGps = false,
   defaultBasemap,
   onClearRoutes
 }) => {
@@ -289,7 +326,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
 
-  // Independent overlay groups so swapping basemaps NEVER removes routes, pins, or the live GPS dot
   const tileGroupRef = useRef<L.LayerGroup | null>(null);
   const corridorsGroupRef = useRef<L.LayerGroup | null>(null);
   const routesGroupRef = useRef<L.LayerGroup | null>(null);
@@ -306,9 +342,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTilesLoading, setIsTilesLoading] = useState(false);
   const [is3DTilt, setIs3DTilt] = useState(false);
-  const [isLegendOpen, setIsLegendOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
-  );
+  const [isLayersOpen, setIsLayersOpen] = useState(false);
+  const [isLegendOpen, setIsLegendOpen] = useState(false);
 
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
@@ -324,7 +359,10 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     activeRoutes[0]?.route_id ??
     null;
 
-  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => defaultBasemap ?? (isDark ? 'vector' : 'light'));
+  // Always default to Google-Maps-style Hybrid Satellite ('esri') unless the user picked another layer!
+  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() =>
+    readStoredLayer(defaultBasemap ?? 'esri')
+  );
   const activeBasemapRef = useRef<BasemapKey>(activeBasemap);
   activeBasemapRef.current = activeBasemap;
 
@@ -341,7 +379,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     status: string;
   } | null>(null);
 
-  // Purge any stale legacy keys from localStorage to ensure permanent key-free operation
   useEffect(() => {
     localStorage.removeItem('future_traffic_custom_key');
     localStorage.removeItem('future_traffic_custom_provider');
@@ -390,7 +427,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         });
       }
 
-      // Single automatic retry on transient mobile cellular drop
       layer.on('tileerror', (evt: L.TileErrorEvent) => {
         const img = evt.tile as HTMLImageElement & { _ftRetried?: boolean };
         if (!img || img._ftRetried || !img.src) return;
@@ -407,32 +443,31 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     });
   };
 
-  // Initialize Leaflet Map once (zero WebGL, synchronous fitBounds, instant rendering)
+  // Initialize Leaflet Map once
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const initialKey: BasemapKey = defaultBasemap ?? (isDark ? 'vector' : 'light');
-    activeBasemapRef.current = initialKey;
+    const initialKey = activeBasemapRef.current;
     const isNarrow = window.innerWidth < 640;
 
     const map = L.map(mapContainerRef.current, {
       center: [21.8, 78.9629],
       zoom: isNarrow ? 4 : 5,
       minZoom: 3,
-      maxZoom: 19,
+      maxZoom: 20,
       zoomControl: false,
       attributionControl: true,
       preferCanvas: false,
       worldCopyJump: false
     });
 
-    // Dedicated z-index panes keep overlays crisp above tiles at all times
     const corridorPane = map.createPane('corridorPane');
     corridorPane.style.zIndex = '410';
     const routePane = map.createPane('routePane');
     routePane.style.zIndex = '420';
 
-    L.control.zoom({ position: 'topright' }).addTo(map);
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    L.control.scale({ position: 'bottomleft', imperial: false, metric: true, maxWidth: 96 }).addTo(map);
     map.attributionControl.setPrefix(false);
 
     tileGroupRef.current = L.layerGroup().addTo(map);
@@ -445,13 +480,11 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     mapRef.current = map;
     mountBasemapLayers(initialKey);
 
-    // Frame All of India immediately (route effect below overrides synchronously if routes already exist)
     map.fitBounds(INDIA_BOUNDS, {
       ...getIndiaPadding(isNarrow),
       animate: false
     });
 
-    // Keep canvas sized correctly on layout changes, mobile address-bar collapse, and fullscreen toggles
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
     });
@@ -520,6 +553,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     });
 
     map.on('click', async (e: L.LeafletMouseEvent) => {
+      setIsLayersOpen(false);
       const { lat, lng } = e.latlng;
       updateHoverMetrics(lat, lng);
       setPinnedCoords({ lat, lng });
@@ -560,20 +594,19 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     };
   }, []);
 
-  // Automatically sync basemap with Light/Dark theme switch (leaves Streets/Satellite untouched)
+  // Only swap Light <-> Dark when theme changes if user explicitly chose Light or Dark (keeps Hybrid Satellite untouched!)
   useEffect(() => {
     if (!mapRef.current) return;
     const current = activeBasemapRef.current;
+    if (current !== 'vector' && current !== 'light') return;
     const target: BasemapKey = isDark ? 'vector' : 'light';
     if (current === target) return;
-    if (current === 'vector' || current === 'light') {
-      activeBasemapRef.current = target;
-      setActiveBasemap(target);
-      mountBasemapLayers(target);
-    }
+    activeBasemapRef.current = target;
+    setActiveBasemap(target);
+    mountBasemapLayers(target);
   }, [isDark]);
 
-  // Synchronous route + corridor + A/B marker rendering (zero style.load race, zero overlapping A/B pins!)
+  // Synchronous route + corridor + A/B pin rendering
   useEffect(() => {
     const map = mapRef.current;
     const corridorsGroup = corridorsGroupRef.current;
@@ -590,25 +623,25 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     if (validRoutes.length === 0) {
       lastBoundsKeyRef.current = '';
       if (showCorridors) {
+        const isDarkBg = BASEMAP_CONFIGS[activeBasemap].darkCasing;
         STATIC_INDIA_CORRIDORS.forEach((corridor) => {
           const pts = toLatLngs(corridor.coords);
           if (pts.length < 2) return;
-          // Soft outer glow
+          // Crisp high-contrast outline so highways read cleanly on Hybrid Satellite imagery
           L.polyline(pts, {
             pane: 'corridorPane',
-            color: corridor.color,
-            weight: 8,
-            opacity: 0.25,
+            color: isDarkBg ? '#020617' : '#FFFFFF',
+            weight: 6.2,
+            opacity: 0.72,
             lineCap: 'round',
             lineJoin: 'round',
             interactive: false
           }).addTo(corridorsGroup);
-          // Crisp corridor line
           L.polyline(pts, {
             pane: 'corridorPane',
             color: corridor.color,
-            weight: 3.8,
-            opacity: 0.88,
+            weight: 3.6,
+            opacity: 0.94,
             lineCap: 'round',
             lineJoin: 'round'
           })
@@ -626,7 +659,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       validRoutes.find((r) => r.is_recommended)?.route_id ??
       validRoutes[0].route_id;
 
-    // Non-selected routes underneath, selected/recommended route cleanly on top
     const ordered = [...validRoutes].sort((a, b) => {
       const aScore = a.route_id === activeId ? 2 : a.is_recommended ? 1 : 0;
       const bScore = b.route_id === activeId ? 2 : b.is_recommended ? 1 : 0;
@@ -640,36 +672,33 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       const pts = toLatLngs(route.coordinates);
       if (pts.length < 2) return;
       const isPrimary = route.route_id === activeId;
-      const color = route.congestion_color || (route.is_recommended ? '#10B981' : '#F59E0B');
+      const color = route.congestion_color || (route.is_recommended ? '#0EA5E9' : '#F59E0B');
 
-      // High-contrast casing
       L.polyline(pts, {
         pane: 'routePane',
         color: casingColor,
-        weight: isPrimary ? 10.5 : 7,
+        weight: isPrimary ? 11 : 7.5,
         opacity: isPrimary ? 0.94 : 0.78,
         lineCap: 'round',
         lineJoin: 'round',
         interactive: false
       }).addTo(routesGroup);
 
-      // Soft glow
       L.polyline(pts, {
         pane: 'routePane',
         color,
-        weight: isPrimary ? 13 : 8.5,
-        opacity: isPrimary ? 0.28 : 0.16,
+        weight: isPrimary ? 14 : 9,
+        opacity: isPrimary ? 0.25 : 0.14,
         lineCap: 'round',
         lineJoin: 'round',
         interactive: false
       }).addTo(routesGroup);
 
-      // Main clickable route line
       const line = L.polyline(pts, {
         pane: 'routePane',
         color,
-        weight: isPrimary ? 6 : 3.5,
-        opacity: isPrimary ? 1 : 0.8,
+        weight: isPrimary ? 6.2 : 3.8,
+        opacity: isPrimary ? 1 : 0.85,
         lineCap: 'round',
         lineJoin: 'round'
       }).addTo(routesGroup);
@@ -689,19 +718,29 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       const startPt = primaryPts[0];
       const endPt = primaryPts[primaryPts.length - 1];
 
-      const makePinIcon = (label: string, bg: string) =>
-        L.divIcon({
-          className: 'ft-div-icon',
-          html: `<div style="width:28px;height:28px;border-radius:9999px;background:${bg};color:#fff;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;user-select:none;">${label}</div>`,
-          iconSize: [28, 28],
-          iconAnchor: [14, 14]
-        });
+      // Crisp Google-Maps-style origin circle & red destination pin
+      const startIcon = L.divIcon({
+        className: 'ft-div-icon',
+        html: `<div style="width:24px;height:24px;border-radius:9999px;background:#10B981;color:#fff;border:2.5px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;">A</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
 
-      L.marker(startPt, { icon: makePinIcon('A', '#10B981'), zIndexOffset: 500 })
+      const endIcon = L.divIcon({
+        className: 'ft-div-icon',
+        html: `<div style="position:relative;width:30px;height:36px;display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.5));">
+          <div style="width:26px;height:26px;border-radius:9999px;background:#EA4335;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;">B</div>
+          <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:8px solid #EA4335;margin-top:-2px;"></div>
+        </div>`,
+        iconSize: [30, 36],
+        iconAnchor: [15, 34]
+      });
+
+      L.marker(startPt, { icon: startIcon, zIndexOffset: 500 })
         .bindPopup(`<div style="font-size:11px;"><strong>Origin (A)</strong><div>${escapeHtml(originLabel || 'Start')}</div></div>`)
         .addTo(endpointsGroup);
 
-      L.marker(endPt, { icon: makePinIcon('B', '#EF4444'), zIndexOffset: 510 })
+      L.marker(endPt, { icon: endIcon, zIndexOffset: 510 })
         .bindPopup(`<div style="font-size:11px;"><strong>Destination (B)</strong><div>${escapeHtml(destinationLabel || 'End')}</div></div>`)
         .addTo(endpointsGroup);
 
@@ -713,7 +752,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         map.invalidateSize({ animate: false });
         map.fitBounds(allBounds, {
           ...getRoutePadding(isNarrow),
-          maxZoom: 14,
+          maxZoom: 15,
           animate: !isInitialMountFit,
           duration: 0.55
         });
@@ -721,7 +760,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [activeRoutes, effectiveSelectedRouteId, showCorridors, activeBasemap, originLabel, destinationLabel]);
 
-  // Handle selectedLocation focus (single-point cyan marker + flyTo)
+  // Handle selectedLocation focus
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -738,7 +777,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     setPinnedCoords({ lat, lng: lon });
 
     const hasRoutes = activeRoutesRef.current && activeRoutesRef.current.some(hasValidCoords);
-    const targetZoom = zoom ?? 13;
+    const targetZoom = zoom ?? 13.5;
     if (!hasRoutes || targetZoom >= 13.5) {
       map.flyTo([lat, lon], targetZoom, { duration: 0.7 });
     }
@@ -763,7 +802,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [selectedLocation]);
 
-  // Handle Public Places / POI Markers
+  // Handle Public Places / POI Markers (colored pins like Google Maps!)
   useEffect(() => {
     const map = mapRef.current;
     const poiGroup = poiGroupRef.current;
@@ -772,8 +811,19 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     poiGroup.clearLayers();
     if (!Array.isArray(poiMarkers) || poiMarkers.length === 0) return;
 
+    const getPoiColor = (cat: string) => {
+      const c = cat.toLowerCase();
+      if (c.includes('hospital') || c.includes('clinic')) return '#EF4444';
+      if (c.includes('fuel') || c.includes('petrol')) return '#0EA5E9';
+      if (c.includes('restaurant') || c.includes('cafe') || c.includes('food')) return '#F97316';
+      if (c.includes('hotel')) return '#A855F7';
+      if (c.includes('temple') || c.includes('worship')) return '#F59E0B';
+      return '#10B981';
+    };
+
     const bounds = L.latLngBounds([]);
     poiMarkers.forEach((p) => {
+      const pinColor = getPoiColor(p.category);
       const gmapsUrl = buildGoogleMapsLocationUrl(p.lat, p.lon);
       const html = `
         <div style="font-size:12px;max-width:240px;line-height:1.35;">
@@ -786,9 +836,9 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
       const icon = L.divIcon({
         className: 'ft-div-icon',
-        html: `<div style="width:16px;height:16px;border-radius:9999px;background:#F59E0B;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8]
+        html: `<div style="width:20px;height:20px;border-radius:9999px;background:${pinColor};border:2px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;"><span style="width:6px;height:6px;border-radius:9999px;background:#fff;"></span></div>`,
+        iconSize: [20, 20],
+        iconAnchor: [10, 10]
       });
 
       L.marker([p.lat, p.lon], { icon, title: p.name, zIndexOffset: 150 })
@@ -808,7 +858,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [poiMarkers]);
 
-  // Handle Live User GPS Pulsing Blue Dot + Accuracy Ring (always highest z-index, survives basemap switches)
+  // Handle Live User GPS Pulsing Blue Dot + Accuracy Ring
   useEffect(() => {
     const map = mapRef.current;
     const gpsGroup = gpsGroupRef.current;
@@ -830,11 +880,11 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       } else {
         gpsCircleRef.current = L.circle(pos, {
           radius: gpsLocation.accuracy,
-          color: '#2563EB',
-          weight: 1,
-          opacity: 0.45,
-          fillColor: '#3B82F6',
-          fillOpacity: 0.14,
+          color: '#4285F4',
+          weight: 1.5,
+          opacity: 0.55,
+          fillColor: '#4285F4',
+          fillOpacity: 0.16,
           interactive: false
         }).addTo(gpsGroup);
       }
@@ -851,7 +901,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     } else {
       const icon = L.divIcon({
         className: 'ft-div-icon',
-        html: `<div class="relative flex items-center justify-center w-8 h-8"><span class="absolute inline-flex w-full h-full rounded-full bg-blue-500/40 animate-ping"></span><span class="absolute inline-flex w-6 h-6 rounded-full bg-blue-500/25"></span><span class="relative inline-flex w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md"></span></div>`,
+        html: `<div class="relative flex items-center justify-center w-8 h-8"><span class="absolute inline-flex w-full h-full rounded-full bg-blue-500/45 animate-ping"></span><span class="absolute inline-flex w-6 h-6 rounded-full bg-blue-500/25"></span><span class="relative inline-flex w-3.5 h-3.5 rounded-full bg-[#1A73E8] border-2 border-white shadow-md"></span></div>`,
         iconSize: [32, 32],
         iconAnchor: [16, 16]
       });
@@ -861,7 +911,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
   }, [gpsLocation]);
 
-  // Sync fullscreen state with native browser Fullscreen API
+  // Fullscreen sync
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -884,7 +934,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         return;
       }
     } catch {
-      // Fallback for mobile Safari / embedded webviews
+      // Mobile Safari fallback
     }
     setIsFullscreen((prev) => {
       const next = !prev;
@@ -898,10 +948,14 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     window.setTimeout(() => mapRef.current?.invalidateSize({ animate: false }), 320);
   };
 
-  const recenterOnGps = () => {
-    const map = mapRef.current;
-    if (!map || !gpsLocation) return;
-    map.flyTo([gpsLocation.lat, gpsLocation.lon], 15, { duration: 0.65 });
+  const handleGpsButton = () => {
+    if (gpsLocation && mapRef.current) {
+      mapRef.current.flyTo([gpsLocation.lat, gpsLocation.lon], 15, { duration: 0.65 });
+      return;
+    }
+    if (onRequestGps) {
+      onRequestGps();
+    }
   };
 
   const resetToAllIndia = () => {
@@ -916,9 +970,15 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   };
 
   const switchBasemap = (key: BasemapKey) => {
+    setIsLayersOpen(false);
     if (key === activeBasemapRef.current) return;
     activeBasemapRef.current = key;
     setActiveBasemap(key);
+    try {
+      localStorage.setItem(LAYER_STORAGE_KEY, key);
+    } catch {
+      // Ignore storage quota errors
+    }
     mountBasemapLayers(key);
   };
 
@@ -945,16 +1005,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Interactive All-India Map Card (Leaflet engine — fast tiles, zero WebGL glitches) */}
+      {/* Interactive Google-Maps-Style Hybrid Satellite Map Card */}
       <div
         ref={mapWrapperRef}
         className={`relative w-full ${
           isFullscreen
             ? 'fixed inset-0 z-[100] h-screen w-screen rounded-none border-0'
-            : `${heightClass} rounded-2xl border border-slate-200 dark:border-cyan-500/25 shadow-elevated`
-        } overflow-hidden bg-slate-200 dark:bg-navy-900`}
+            : `${heightClass} rounded-2xl border border-slate-700/60 dark:border-cyan-500/25 shadow-elevated`
+        } overflow-hidden bg-[#0b192c]`}
       >
-        {/* Optional CSS 3D Perspective Stage (keeps all buttons/HUD flat and crisp!) */}
+        {/* Optional CSS 3D Perspective Stage */}
         <div
           className="w-full h-full transition-transform duration-300 ease-out"
           style={
@@ -966,177 +1026,191 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
           <div ref={mapContainerRef} className="w-full h-full" />
         </div>
 
-        {/* Top Floating Controls (Legend, Basemap, All India, Recenter GPS, 2D/3D & Fullscreen) */}
-        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-[600] flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-2">
-          <div className="pointer-events-auto flex flex-col items-start gap-1.5 max-w-full sm:max-w-[340px]">
-            {/* Collapsible Traffic Legend */}
-            <div className="bg-navy-900/95 backdrop-blur-md rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setIsLegendOpen((prev) => !prev)}
-                className="w-full px-2.5 py-1.5 sm:px-3.5 sm:py-2 flex items-center justify-between gap-2 text-left hover:bg-navy-800/40 transition-colors"
-                aria-expanded={isLegendOpen}
-              >
-                <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 whitespace-nowrap">
-                  <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
-                  <span className="sm:hidden">Legend</span>
-                  <span className="hidden sm:inline">Traffic Heat Map</span>
-                </span>
-                <span className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap">
-                    {is3DTilt ? '3D' : '2D'}
-                  </span>
-                  {isLegendOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-                  )}
-                </span>
-              </button>
-
-              {isLegendOpen && (
-                <div className="px-2.5 pb-2 pt-1 sm:px-3.5 sm:pb-3 sm:pt-1.5 border-t border-slate-200/80 dark:border-slate-700/50 grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
-                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
-                    <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
-                    <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
-                    <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
-                    <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
-                  </div>
-                </div>
+        {/* Top-Left Compact Traffic Legend Pill (Leaves 90%+ of Hybrid Satellite unobstructed!) */}
+        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-[600] flex flex-col items-start gap-1.5 max-w-[230px]">
+          <div className="bg-slate-900/80 backdrop-blur-md rounded-full border border-white/20 shadow-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setIsLegendOpen((prev) => !prev)}
+              className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-white hover:bg-white/10 transition-colors"
+              aria-expanded={isLegendOpen}
+            >
+              <Activity className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>{BASEMAP_CONFIGS[activeBasemap].label}</span>
+              <span className="text-white/40">•</span>
+              <span className="text-[10px] text-slate-200">Legend</span>
+              {isLegendOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-300" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-300" />
               )}
-            </div>
-
-            {/* Quick Basemap Switcher */}
-            <div className="bg-navy-900/95 backdrop-blur-md p-0.5 sm:p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex items-center gap-0.5 sm:gap-1 text-[10px]">
-              {(['vector', 'light', 'esri', 'osm'] as const).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => switchBasemap(key)}
-                  className={`px-2 sm:px-2.5 py-1 rounded transition-all font-semibold whitespace-nowrap ${
-                    activeBasemap === key
-                      ? 'bg-cyan-100 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-500/40 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {BASEMAP_CONFIGS[key].label}
-                </button>
-              ))}
-            </div>
-
-            {/* Subtle slow-network loading feedback pill */}
-            {isTilesLoading && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy-900/95 border border-cyan-400/40 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 shadow">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>Loading map tiles...</span>
-              </div>
-            )}
-          </div>
-
-          {/* All India, Recenter GPS, 2D/3D & Fullscreen Controls */}
-          <div className="pointer-events-auto self-start sm:self-auto flex flex-wrap items-center gap-1 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={resetToAllIndia}
-              className="bg-navy-900/95 hover:bg-navy-800 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/40 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
-              title="Zoom out to show All of India"
-            >
-              <MapIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>All India</span>
-            </button>
-            {gpsLocation && (
-              <button
-                type="button"
-                onClick={recenterOnGps}
-                className="bg-blue-600 hover:bg-blue-500 text-white border border-blue-400 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
-                title="Recenter on your live GPS location"
-                aria-label="Recenter on your live GPS location"
-              >
-                <LocateFixed className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="hidden sm:inline">My Location</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={toggleTilt}
-              className={`bg-navy-900/95 hover:bg-navy-800 border px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-                is3DTilt
-                  ? 'text-cyan-700 dark:text-cyan-300 border-cyan-500 ring-1 ring-cyan-500/30'
-                  : 'text-cyan-700 dark:text-cyan-400 border-cyan-300 dark:border-cyan-500/40'
-              }`}
-              title="Toggle 2D Flat / 3D Perspective View"
-            >
-              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>{is3DTilt ? '3D Tilt' : '2D Flat'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              className="bg-navy-900/95 hover:bg-navy-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
-              title={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
-              aria-label={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
             </button>
           </div>
-        </div>
 
-        {/* Bottom Floating Cursor Coordinate & Live Traffic HUD (leaves room for bottom-right attribution) */}
-        <div className="absolute bottom-5 sm:bottom-6 left-2.5 sm:left-4 right-2.5 sm:right-4 z-[600] flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/40 text-cyan-600 dark:text-cyan-400 shrink-0">
-              <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] uppercase font-mono">Cursor Coordinates</div>
-              <div className="text-slate-900 dark:text-slate-200 font-mono font-medium truncate tabular-nums">
-                {cursorCoords
-                  ? `${Math.abs(cursorCoords.lat)}° ${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng)}° ${cursorCoords.lng >= 0 ? 'E' : 'W'}`
-                  : 'Tap or hover map to inspect'}
+          {isLegendOpen && (
+            <div className="bg-slate-900/90 backdrop-blur-md rounded-xl border border-white/20 shadow-xl p-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px] text-slate-100">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] shrink-0" />
+                <span>Low (&lt;30%)</span>
               </div>
-            </div>
-          </div>
-
-          {hoverInfo ? (
-            <div className="grid grid-cols-2 sm:flex sm:items-center gap-x-3 gap-y-1.5 sm:gap-4 w-full md:w-auto sm:flex-wrap tabular-nums">
-              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3 min-w-0">
-                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Nearby Road</span>
-                <span className="text-cyan-700 dark:text-cyan-300 font-semibold truncate block">{hoverInfo.roadName}</span>
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B] shrink-0" />
+                <span>Moderate</span>
               </div>
-              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Est. Speed</span>
-                <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.speed} km/h</span>
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] shrink-0" />
+                <span>Heavy</span>
               </div>
-              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Density</span>
-                <span className="text-slate-900 dark:text-slate-100 font-semibold">{hoverInfo.density} veh/km</span>
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#EF4444] shrink-0" />
+                <span>Severe</span>
               </div>
-              <div className="sm:border-l sm:border-slate-200 sm:dark:border-slate-700 sm:pl-3">
-                <span className="text-slate-500 dark:text-slate-400 text-[9px] sm:text-[10px] block">Congestion</span>
-                <span
-                  className="inline-block px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold text-slate-950"
-                  style={{ backgroundColor: hoverInfo.color }}
-                >
-                  {hoverInfo.congestionPct}% ({hoverInfo.level})
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="text-slate-500 dark:text-slate-400 italic text-[10px] sm:text-[11px] flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-500 animate-pulse shrink-0" />
-              <span>Tap or hover roads to view speed and congestion</span>
             </div>
           )}
+
+          {isTilesLoading && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/85 border border-cyan-400/40 text-[10px] font-semibold text-cyan-300 shadow">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Loading imagery...</span>
+            </div>
+          )}
+        </div>
+
+        {/* Right-Edge Google-Maps-Style Circular Action Stack */}
+        <div className="pointer-events-auto absolute top-2.5 right-2.5 z-[650] flex flex-col items-end gap-2">
+          {/* Map Layers Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsLayersOpen((prev) => !prev)}
+              className={`w-10 h-10 rounded-full shadow-lg border flex items-center justify-center transition-all backdrop-blur-md ${
+                isLayersOpen
+                  ? 'bg-teal-600 text-white border-teal-300'
+                  : 'bg-[#0f4c5c]/90 hover:bg-[#136073] text-white border-white/25'
+              }`}
+              title="Map type (Hybrid, Streets, Light, Dark)"
+              aria-label="Change map layer"
+            >
+              <Layers className="w-4 h-4" />
+            </button>
+
+            {isLayersOpen && (
+              <div className="absolute right-12 top-0 w-52 bg-slate-900/95 backdrop-blur-md rounded-2xl border border-white/20 shadow-2xl p-2 space-y-1">
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                  <span>Map Type</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsLayersOpen(false)}
+                    className="text-slate-400 hover:text-white"
+                    aria-label="Close map layers"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {LAYER_ORDER.map((key) => {
+                  const cfg = BASEMAP_CONFIGS[key];
+                  const active = activeBasemap === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => switchBasemap(key)}
+                      className={`w-full px-2 py-1.5 rounded-xl flex items-center gap-2.5 text-left transition-all ${
+                        active
+                          ? 'bg-cyan-500/20 border border-cyan-400/50 text-white'
+                          : 'border border-transparent hover:bg-white/10 text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className="w-8 h-8 rounded-lg border border-white/30 shrink-0 shadow-inner"
+                        style={{ background: cfg.swatch }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-bold leading-tight">{cfg.label}</span>
+                        <span className="block text-[10px] text-slate-400 truncate">{cfg.description}</span>
+                      </span>
+                      {active && <Check className="w-4 h-4 text-cyan-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={resetToAllIndia}
+            className="w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 text-emerald-300 border border-white/25 shadow-lg backdrop-blur-md flex items-center justify-center transition-all"
+            title="Show All of India"
+            aria-label="Show All of India"
+          >
+            <MapIcon className="w-4 h-4" />
+          </button>
+
+          {(gpsLocation || onRequestGps) && (
+            <button
+              type="button"
+              onClick={handleGpsButton}
+              className={`w-10 h-10 rounded-full shadow-lg border backdrop-blur-md flex items-center justify-center transition-all ${
+                gpsLocation || isTrackingGps
+                  ? 'bg-[#1A73E8] hover:bg-blue-500 text-white border-blue-300'
+                  : 'bg-slate-900/85 hover:bg-slate-800 text-cyan-300 border-white/25'
+              }`}
+              title={gpsLocation ? 'Recenter on your live GPS location' : 'Show my live GPS location'}
+              aria-label="My GPS location"
+            >
+              <LocateFixed className={`w-4 h-4 ${isTrackingGps ? 'animate-pulse' : ''}`} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleTilt}
+            className={`w-10 h-10 rounded-full shadow-lg border backdrop-blur-md flex items-center justify-center text-[10px] font-extrabold transition-all ${
+              is3DTilt
+                ? 'bg-cyan-600 text-white border-cyan-300'
+                : 'bg-slate-900/85 hover:bg-slate-800 text-cyan-300 border-white/25'
+            }`}
+            title="Toggle 2D Flat / 3D Perspective View"
+            aria-label="Toggle 2D or 3D view"
+          >
+            {is3DTilt ? <Box className="w-4 h-4" /> : '3D'}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 text-white border border-white/25 shadow-lg backdrop-blur-md flex items-center justify-center transition-all"
+            title={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
+            aria-label={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {/* Ultra-Compact Bottom Status Pill (Keeps Google-Maps-style open canvas!) */}
+        <div className="pointer-events-none absolute bottom-2 left-2.5 right-14 sm:right-16 z-[600] flex items-center">
+          <div className="pointer-events-auto inline-flex items-center gap-2 sm:gap-3 flex-wrap max-w-full bg-slate-900/86 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-white/20 shadow-xl text-[10px] sm:text-[11px] text-slate-100 tabular-nums">
+            <span className="flex items-center gap-1.5 font-mono font-medium whitespace-nowrap">
+              <Navigation className="w-3 h-3 text-cyan-400 shrink-0" />
+              {cursorCoords
+                ? `${Math.abs(cursorCoords.lat).toFixed(3)}°${cursorCoords.lat >= 0 ? 'N' : 'S'}, ${Math.abs(cursorCoords.lng).toFixed(3)}°${cursorCoords.lng >= 0 ? 'E' : 'W'}`
+                : 'Tap any road to inspect'}
+            </span>
+            {hoverInfo && (
+              <>
+                <span className="hidden sm:inline text-white/30">|</span>
+                <span className="font-semibold text-white whitespace-nowrap">{hoverInfo.speed} km/h</span>
+                <span className="hidden sm:inline text-slate-300 whitespace-nowrap">{hoverInfo.density} veh/km</span>
+                <span
+                  className="px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold text-slate-950 whitespace-nowrap"
+                  style={{ backgroundColor: hoverInfo.color }}
+                >
+                  {hoverInfo.congestionPct}% {hoverInfo.level}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

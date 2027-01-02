@@ -158,63 +158,74 @@ html.dark .leaflet-popup-tip {
   background: rgba(11, 17, 32, 0.96) !important;
 }
 
-/* Leaflet Zoom Controls Theme Harmony */
-.leaflet-top.leaflet-right {
-  top: 10px;
-  right: 10px;
+/* Leaflet Zoom Controls Theme Harmony (clean Google-Maps-style bottom-right stack) */
+.leaflet-bottom.leaflet-right {
+  bottom: 4px !important;
+  right: 8px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
 }
 
 .leaflet-bar {
-  border-radius: 10px !important;
+  border-radius: 12px !important;
   overflow: hidden;
-  border: 1px solid rgb(var(--color-navy-700) / 0.85) !important;
-  box-shadow: var(--shadow-elevated) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35) !important;
 }
 
 .leaflet-bar a {
-  background-color: rgba(255, 255, 255, 0.96) !important;
-  color: #0F172A !important;
-  border-bottom-color: rgba(148, 163, 184, 0.35) !important;
-  width: 32px !important;
-  height: 32px !important;
-  line-height: 32px !important;
-  font-size: 16px !important;
-  font-weight: 700 !important;
+  background-color: rgba(15, 23, 42, 0.86) !important;
+  color: #F8FAFC !important;
+  border-bottom-color: rgba(148, 163, 184, 0.22) !important;
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+  font-size: 18px !important;
+  font-weight: 600 !important;
+  backdrop-filter: blur(8px) !important;
 }
 
 .leaflet-bar a:hover {
-  background-color: #ECFEFF !important;
-  color: #0E7490 !important;
-}
-
-html.dark .leaflet-bar a {
-  background-color: rgba(11, 17, 32, 0.95) !important;
-  color: #E2E8F0 !important;
-  border-bottom-color: #1E293B !important;
-}
-
-html.dark .leaflet-bar a:hover {
-  background-color: #1E293B !important;
+  background-color: rgba(30, 41, 59, 0.96) !important;
   color: #22D3EE !important;
 }
 
-/* Compact subtle attribution so it never crowds mobile HUD */
-.leaflet-control-attribution {
-  font-size: 9px !important;
-  line-height: 1.2 !important;
-  padding: 2px 6px !important;
-  background: rgba(255, 255, 255, 0.72) !important;
-  color: #475569 !important;
-  border-top-left-radius: 6px;
+/* Google-Maps-style metric scale bar */
+.leaflet-bottom.leaflet-left {
+  bottom: 42px !important;
+  left: 10px !important;
 }
 
-html.dark .leaflet-control-attribution {
-  background: rgba(11, 17, 32, 0.72) !important;
-  color: #94A3B8 !important;
+.leaflet-control-scale-line {
+  background: rgba(15, 23, 42, 0.72) !important;
+  color: #F8FAFC !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.88) !important;
+  border-top: none !important;
+  font-size: 9px !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  padding: 1px 5px !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  border-bottom-left-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+
+/* Compact subtle attribution pinned tightly to bottom-right edge */
+.leaflet-control-attribution {
+  font-size: 8.5px !important;
+  line-height: 1.2 !important;
+  padding: 1px 6px !important;
+  background: rgba(15, 23, 42, 0.62) !important;
+  color: #CBD5E1 !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
+  position: relative !important;
 }
 
 .leaflet-control-attribution a {
-  color: inherit !important;
+  color: #E2E8F0 !important;
 }
 
 /* Keep Leaflet controls below floating modals/fullscreen overlays */
@@ -223,9 +234,13 @@ html.dark .leaflet-control-attribution {
   z-index: 500 !important;
 }
 
-.leaflet-bottom.leaflet-right {
-  bottom: 0 !important;
-  right: 0 !important;
+/* Smooth scrollbar hiding for horizontal quick category chips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Remove default white box on custom DivIcon markers */

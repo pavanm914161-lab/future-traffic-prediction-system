@@ -591,7 +591,45 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
         )}
       </div>
 
-      {/* Real-World Interactive Map of India (Defaults to OpenStreetMap Streets tiles with Fullscreen + POI + GPS) */}
+      {/* Google-Maps-Style Quick Place Filter Chips (One-tap pins right on Hybrid Satellite!) */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+        {POI_CATEGORIES.map((cat) => {
+          const Icon = cat.icon;
+          const active = poiCategory === cat.id;
+          return (
+            <button
+              key={`chip-${cat.id}`}
+              type="button"
+              onClick={() => {
+                setPoiCategory(cat.id);
+                handlePoiSearch(cat.id);
+              }}
+              className={`px-3 py-1.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-all ${
+                active
+                  ? 'bg-teal-600 text-white border-teal-500'
+                  : 'bg-navy-900/95 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-cyan-500/70'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{cat.label}</span>
+            </button>
+          );
+        })}
+        {poiMarkers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setPoiMarkers([]);
+              setPoiCategory('');
+            }}
+            className="px-3 py-1.5 rounded-full border border-red-400/60 bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+          >
+            Clear {poiMarkers.length} pins
+          </button>
+        )}
+      </div>
+
+      {/* Real-World Interactive Map of India (Defaults to Google-Maps-style Hybrid Satellite + Roads + Labels) */}
       <InteractiveMap
         activeRoutes={routes}
         selectedLocation={focusedLocation}
@@ -602,9 +640,11 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
         onClearRoutes={handleClearRoute}
         poiMarkers={poiMarkers}
         gpsLocation={gpsLocation}
+        onRequestGps={handleUseGps}
+        isTrackingGps={isTrackingGps}
         showCorridors={false}
-        defaultBasemap="osm"
-        heightClass="h-[460px] sm:h-[540px] lg:h-[600px]"
+        defaultBasemap="esri"
+        heightClass="h-[480px] sm:h-[560px] lg:h-[620px]"
       />
 
       {/* Route Summary Cards & Turn-by-Turn Instructions */}
