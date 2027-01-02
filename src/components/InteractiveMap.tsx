@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import maplibregl from 'maplibre-gl';
+import L from 'leaflet';
 import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../api';
 import { buildGoogleMapsDirectionsUrl, buildGoogleMapsLocationUrl } from '../utils/googleMaps';
@@ -15,7 +15,8 @@ import {
   X,
   LocateFixed,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Loader2
 } from 'lucide-react';
 
 export interface PoiMarker {
@@ -61,6 +62,178 @@ interface InteractiveMapProps {
   onClearRoutes?: () => void;
 }
 
+interface TileSpec {
+  url: string;
+  maxNativeZoom: number;
+  maxZoom: number;
+  attribution: string;
+  opacity?: number;
+}
+
+interface BasemapConfig {
+  label: string;
+  darkCasing: boolean;
+  layers: TileSpec[];
+}
+
+// Fast, watermark-free, API-key-free Esri raster tiles (~7-36 KB JPEG/PNG vs ~150 KB vector PBFs).
+// Works reliably on slow mobile networks (15-25 KB/s) with zero WebGL glitches on Android GPUs.
+const ESRI_ATTR = 'Tiles &copy; Esri &mdash; OSM contributors';
+const BASEMAP_CONFIGS: Record<BasemapKey, BasemapConfig> = {
+  vector: {
+    label: 'Dark',
+    darkCasing: true,
+    layers: [
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 16,
+        maxZoom: 19,
+        attribution: ESRI_ATTR
+      },
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 16,
+        maxZoom: 19,
+        attribution: ''
+      }
+    ]
+  },
+  light: {
+    label: 'Light',
+    darkCasing: false,
+    layers: [
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        maxZoom: 19,
+        attribution: ESRI_ATTR
+      }
+    ]
+  },
+  osm: {
+    label: 'Streets',
+    darkCasing: false,
+    layers: [
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        maxZoom: 19,
+        attribution: ESRI_ATTR
+      }
+    ]
+  },
+  esri: {
+    label: 'Satellite',
+    darkCasing: true,
+    layers: [
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        maxZoom: 19,
+        attribution: 'Tiles &copy; Esri, Maxar, Earthstar Geographics'
+      },
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        maxZoom: 19,
+        attribution: ''
+      }
+    ]
+  }
+};
+
+const INDIA_BOUNDS: L.LatLngBoundsExpression = [
+  [6.7, 68.1], // Southwest India (Gujarat / Kerala / Kanyakumari)
+  [35.8, 97.4] // Northeast / North India (Ladakh / Arunachal Pradesh)
+];
+
+const STATIC_INDIA_CORRIDORS: Array<{
+  color: string;
+  name: string;
+  congestion: string;
+  coords: [number, number][]; // [lon, lat]
+}> = [
+  {
+    color: '#EF4444',
+    name: 'NH 44 North-South Corridor (Srinagar – Delhi – Hyderabad – Bengaluru – Kanyakumari)',
+    congestion: 'Major Trunk',
+    coords: [
+      [74.7973, 34.0837],
+      [74.857, 32.7266],
+      [75.8573, 30.901],
+      [77.209, 28.6139],
+      [78.0081, 27.1767],
+      [78.5799, 25.4484],
+      [79.0882, 21.1458],
+      [78.4867, 17.385],
+      [77.5946, 12.9716],
+      [78.146, 11.6643],
+      [78.1198, 9.9252],
+      [77.5385, 8.0883]
+    ]
+  },
+  {
+    color: '#F97316',
+    name: 'NH 48 Western Golden Quadrilateral (Delhi – Jaipur – Ahmedabad – Mumbai – Pune – Bengaluru – Chennai)',
+    congestion: 'Heavy Freight',
+    coords: [
+      [77.209, 28.6139],
+      [75.7873, 26.9124],
+      [73.7125, 24.5854],
+      [72.5714, 23.0225],
+      [72.8311, 21.1702],
+      [72.8777, 19.076],
+      [73.8567, 18.5204],
+      [74.4977, 15.8497],
+      [75.124, 15.3647],
+      [77.5946, 12.9716],
+      [79.1325, 12.9165],
+      [80.2707, 13.0827]
+    ]
+  },
+  {
+    color: '#F59E0B',
+    name: 'NH 16 East Coast Corridor (Kolkata – Bhubaneswar – Visakhapatnam – Vijayawada – Chennai)',
+    congestion: 'Moderate Flow',
+    coords: [
+      [88.3639, 22.5726],
+      [85.8245, 20.2961],
+      [83.2185, 17.6868],
+      [80.648, 16.5062],
+      [79.9865, 14.4426],
+      [80.2707, 13.0827]
+    ]
+  },
+  {
+    color: '#10B981',
+    name: 'NH 27 / NH 19 East-West Corridor (Ahmedabad – Lucknow – Patna – Kolkata – Guwahati)',
+    congestion: 'Steady Flow',
+    coords: [
+      [72.5714, 23.0225],
+      [75.8577, 22.7196],
+      [77.4126, 23.2599],
+      [80.9462, 26.8467],
+      [85.1376, 25.5941],
+      [88.3953, 26.7271],
+      [91.7362, 26.1445]
+    ]
+  },
+  {
+    color: '#10B981',
+    name: 'Southern Peninsular & Kerala Corridor (Mumbai – Goa – Mangaluru – Kochi – Sabarimala – Trivandrum)',
+    congestion: 'Coastal & Hill',
+    coords: [
+      [72.8777, 19.076],
+      [73.8278, 15.4909],
+      [74.856, 12.9141],
+      [75.7804, 11.2588],
+      [76.2673, 9.9312],
+      [77.0804, 9.4366],
+      [76.9366, 8.5241]
+    ]
+  }
+];
+
 function escapeHtml(raw: string): string {
   return String(raw || '')
     .replace(/&/g, '&amp;')
@@ -70,67 +243,30 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// Certified permanent watermark-free vector & crisp basemaps (zero Android raster checkerboard tearing!)
-const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
-  vector: {
-    label: 'Dark',
-    style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
-  },
-  light: {
-    label: 'Light',
-    style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
-  },
-  esri: {
-    label: 'Canvas',
-    style: {
-      version: 8,
-      sources: {
-        'esri-base': {
-          type: 'raster',
-          tiles: [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-          ],
-          tileSize: 256,
-          attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ'
-        },
-        'esri-ref': {
-          type: 'raster',
-          tiles: [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
-          ],
-          tileSize: 256
-        }
-      },
-      layers: [
-        {
-          id: 'esri-base-layer',
-          type: 'raster',
-          source: 'esri-base',
-          minzoom: 0,
-          maxzoom: 18,
-          paint: { 'raster-fade-duration': 0 }
-        },
-        {
-          id: 'esri-ref-layer',
-          type: 'raster',
-          source: 'esri-ref',
-          minzoom: 0,
-          maxzoom: 18,
-          paint: { 'raster-fade-duration': 0 }
-        }
-      ]
-    }
-  },
-  osm: {
-    // OpenFreeMap Liberty renders full real OpenStreetMap India data as crisp vector tiles
-    // (eliminates Android WebGL raster tile splicing / checkerboard tearing during zoom & tilt)
-    label: 'Streets',
-    style: 'https://tiles.openfreemap.org/styles/liberty'
-  }
-};
-
 function hasValidCoords(route: RouteData): boolean {
   return Array.isArray(route.coordinates) && route.coordinates.length >= 2;
+}
+
+function toLatLngs(coords: number[][]): L.LatLngTuple[] {
+  const out: L.LatLngTuple[] = [];
+  for (const c of coords) {
+    if (Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number' && Number.isFinite(c[0]) && Number.isFinite(c[1])) {
+      out.push([c[1], c[0]]);
+    }
+  }
+  return out;
+}
+
+function getIndiaPadding(isNarrow: boolean): { paddingTopLeft: L.PointTuple; paddingBottomRight: L.PointTuple } {
+  return isNarrow
+    ? { paddingTopLeft: [16, 82], paddingBottomRight: [24, 108] }
+    : { paddingTopLeft: [48, 86], paddingBottomRight: [48, 96] };
+}
+
+function getRoutePadding(isNarrow: boolean): { paddingTopLeft: L.PointTuple; paddingBottomRight: L.PointTuple } {
+  return isNarrow
+    ? { paddingTopLeft: [34, 102], paddingBottomRight: [44, 118] }
+    : { paddingTopLeft: [70, 104], paddingBottomRight: [70, 112] };
 }
 
 export const InteractiveMap: React.FC<InteractiveMapProps> = ({
@@ -151,13 +287,25 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const { isDark } = useTheme();
   const mapWrapperRef = useRef<HTMLDivElement>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const markerRef = useRef<maplibregl.Marker | null>(null);
-  const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const endpointMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const mapRef = useRef<L.Map | null>(null);
+
+  // Independent overlay groups so swapping basemaps NEVER removes routes, pins, or the live GPS dot
+  const tileGroupRef = useRef<L.LayerGroup | null>(null);
+  const corridorsGroupRef = useRef<L.LayerGroup | null>(null);
+  const routesGroupRef = useRef<L.LayerGroup | null>(null);
+  const endpointsGroupRef = useRef<L.LayerGroup | null>(null);
+  const poiGroupRef = useRef<L.LayerGroup | null>(null);
+  const gpsGroupRef = useRef<L.LayerGroup | null>(null);
+  const gpsMarkerRef = useRef<L.Marker | null>(null);
+  const gpsCircleRef = useRef<L.Circle | null>(null);
+  const selectedMarkerRef = useRef<L.Marker | null>(null);
+
   const lastBoundsKeyRef = useRef<string>('');
+  const loadingTimerRef = useRef<number | null>(null);
+
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isTilesLoading, setIsTilesLoading] = useState(false);
+  const [is3DTilt, setIs3DTilt] = useState(false);
   const [isLegendOpen, setIsLegendOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
@@ -165,11 +313,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
 
-  const showCorridorsRef = useRef<boolean>(showCorridors);
-  showCorridorsRef.current = showCorridors;
-
-  const gpsLocationRef = useRef<{ lat: number; lon: number; accuracy?: number } | null>(gpsLocation);
-  gpsLocationRef.current = gpsLocation;
+  const onLocationSelectRef = useRef(onLocationSelect);
+  onLocationSelectRef.current = onLocationSelect;
 
   const [internalSelectedRouteId, setInternalSelectedRouteId] = useState<string | null>(null);
   const effectiveSelectedRouteId =
@@ -178,8 +323,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     activeRoutes.find((r) => r.is_recommended)?.route_id ??
     activeRoutes[0]?.route_id ??
     null;
-  const selectedRouteIdRef = useRef<string | null>(effectiveSelectedRouteId);
-  selectedRouteIdRef.current = effectiveSelectedRouteId;
 
   const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => defaultBasemap ?? (isDark ? 'vector' : 'light'));
   const activeBasemapRef = useRef<BasemapKey>(activeBasemap);
@@ -197,9 +340,6 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     color: string;
     status: string;
   } | null>(null);
-  const [tiltAngle, setTiltAngle] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 640 ? 12 : 28
-  );
 
   // Purge any stale legacy keys from localStorage to ensure permanent key-free operation
   useEffect(() => {
@@ -207,513 +347,183 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     localStorage.removeItem('future_traffic_custom_provider');
   }, []);
 
-  const clearEndpointMarkers = () => {
-    endpointMarkersRef.current.forEach((m) => m.remove());
-    endpointMarkersRef.current = [];
-  };
+  const mountBasemapLayers = (key: BasemapKey) => {
+    const map = mapRef.current;
+    const tileGroup = tileGroupRef.current;
+    if (!map || !tileGroup) return;
 
-  const removeCorridorsOverlay = (map: maplibregl.Map) => {
-    try {
-      if (map.getLayer('traffic-line-layer')) map.removeLayer('traffic-line-layer');
-      if (map.getLayer('traffic-glow-layer')) map.removeLayer('traffic-glow-layer');
-      if (map.getSource('traffic-corridors')) map.removeSource('traffic-corridors');
-    } catch {
-      // Style may be mid-transition
+    tileGroup.clearLayers();
+    if (loadingTimerRef.current !== null) {
+      window.clearTimeout(loadingTimerRef.current);
+      loadingTimerRef.current = null;
     }
-  };
+    setIsTilesLoading(false);
 
-  const clearRouteLayers = (map: maplibregl.Map) => {
-    try {
-      for (let i = 1; i <= 5; i++) {
-        if (map.getLayer(`route-line-${i}`)) map.removeLayer(`route-line-${i}`);
-        if (map.getLayer(`route-glow-${i}`)) map.removeLayer(`route-glow-${i}`);
-        if (map.getLayer(`route-casing-${i}`)) map.removeLayer(`route-casing-${i}`);
-        if (map.getSource(`route-source-${i}`)) map.removeSource(`route-source-${i}`);
-      }
-    } catch {
-      // Style may be mid-transition
-    }
-  };
-
-  const addCorridorsOverlay = (map: maplibregl.Map) => {
-    try {
-      if (!showCorridorsRef.current || activeRoutesRef.current.some(hasValidCoords)) {
-        removeCorridorsOverlay(map);
-        return;
-      }
-      if (map.getSource('traffic-corridors')) return;
-
-      const trafficCorridors = {
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: { color: '#EF4444', name: 'NH 44 North-South Corridor (Srinagar – Delhi – Hyderabad – Bengaluru – Kanyakumari)', congestion: 'Major Trunk' },
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [74.7973, 34.0837], // Srinagar
-                [74.8570, 32.7266], // Jammu
-                [75.8573, 30.9010], // Ludhiana
-                [77.2090, 28.6139], // New Delhi
-                [78.0081, 27.1767], // Agra
-                [78.5799, 25.4484], // Jhansi
-                [79.0882, 21.1458], // Nagpur
-                [78.4867, 17.3850], // Hyderabad
-                [77.5946, 12.9716], // Bengaluru
-                [78.1460, 11.6643], // Salem
-                [78.1198, 9.9252],  // Madurai
-                [77.5385, 8.0883]   // Kanyakumari
-              ]
-            }
-          },
-          {
-            type: 'Feature',
-            properties: { color: '#F97316', name: 'NH 48 Western Golden Quadrilateral (Delhi – Jaipur – Ahmedabad – Mumbai – Pune – Bengaluru – Chennai)', congestion: 'Heavy Freight' },
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [77.2090, 28.6139], // Delhi
-                [75.7873, 26.9124], // Jaipur
-                [73.7125, 24.5854], // Udaipur
-                [72.5714, 23.0225], // Ahmedabad
-                [72.8311, 21.1702], // Surat
-                [72.8777, 19.0760], // Mumbai
-                [73.8567, 18.5204], // Pune
-                [74.4977, 15.8497], // Belagavi
-                [75.1240, 15.3647], // Hubballi
-                [77.5946, 12.9716], // Bengaluru
-                [79.1325, 12.9165], // Vellore
-                [80.2707, 13.0827]  // Chennai
-              ]
-            }
-          },
-          {
-            type: 'Feature',
-            properties: { color: '#F59E0B', name: 'NH 16 East Coast Corridor (Kolkata – Bhubaneswar – Visakhapatnam – Vijayawada – Chennai)', congestion: 'Moderate Flow' },
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [88.3639, 22.5726], // Kolkata
-                [85.8245, 20.2961], // Bhubaneswar
-                [83.2185, 17.6868], // Visakhapatnam
-                [80.6480, 16.5062], // Vijayawada
-                [79.9865, 14.4426], // Nellore
-                [80.2707, 13.0827]  // Chennai
-              ]
-            }
-          },
-          {
-            type: 'Feature',
-            properties: { color: '#10B981', name: 'NH 27 / NH 19 East-West Corridor (Ahmedabad – Lucknow – Patna – Kolkata – Guwahati)', congestion: 'Steady Flow' },
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [72.5714, 23.0225], // Ahmedabad
-                [75.8577, 22.7196], // Indore
-                [77.4126, 23.2599], // Bhopal
-                [80.9462, 26.8467], // Lucknow
-                [85.1376, 25.5941], // Patna
-                [88.3953, 26.7271], // Siliguri
-                [91.7362, 26.1445]  // Guwahati
-              ]
-            }
-          },
-          {
-            type: 'Feature',
-            properties: { color: '#10B981', name: 'Southern Peninsular & Kerala Corridor (Mumbai – Goa – Mangaluru – Kochi – Sabarimala – Trivandrum)', congestion: 'Coastal & Hill' },
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [72.8777, 19.0760], // Mumbai
-                [73.8278, 15.4909], // Panaji
-                [74.8560, 12.9141], // Mangaluru
-                [75.7804, 11.2588], // Kozhikode
-                [76.2673, 9.9312],  // Kochi
-                [77.0804, 9.4366],  // Sabarimala
-                [76.9366, 8.5241]   // Thiruvananthapuram
-              ]
-            }
-          }
-        ]
-      };
-
-      map.addSource('traffic-corridors', {
-        type: 'geojson',
-        data: trafficCorridors as any
+    const cfg = BASEMAP_CONFIGS[key];
+    cfg.layers.forEach((spec, idx) => {
+      const layer = L.tileLayer(spec.url, {
+        maxNativeZoom: spec.maxNativeZoom,
+        maxZoom: spec.maxZoom,
+        minZoom: 3,
+        attribution: spec.attribution,
+        crossOrigin: true,
+        keepBuffer: 4,
+        updateWhenIdle: false,
+        updateWhenZooming: true,
+        opacity: spec.opacity ?? 1
       });
 
-      map.addLayer({
-        id: 'traffic-glow-layer',
-        type: 'line',
-        source: 'traffic-corridors',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': 8,
-          'line-opacity': 0.3,
-          'line-blur': 3
-        }
-      });
-
-      map.addLayer({
-        id: 'traffic-line-layer',
-        type: 'line',
-        source: 'traffic-corridors',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': 4,
-          'line-opacity': 0.85
-        }
-      });
-    } catch {
-      // Style may still be initializing; styledata / style.load retry will add it cleanly
-    }
-  };
-
-  const renderRoutesOnMap = (
-    map: maplibregl.Map,
-    routes: RouteData[],
-    options: { fitBounds?: boolean; forceReplace?: boolean } = {}
-  ) => {
-    const { fitBounds = true, forceReplace = true } = options;
-    const validRoutes = (routes || []).filter(hasValidCoords);
-    if (validRoutes.length === 0) return;
-
-    // Avoid redundant re-draws during styledata events if layers are already present
-    if (!forceReplace) {
-      try {
-        const allPresent = validRoutes.every((_, idx) => Boolean(map.getLayer(`route-line-${idx + 1}`)));
-        if (allPresent) return;
-      } catch {
-        // Proceed to add
-      }
-    }
-
-    try {
-      for (let i = 1; i <= 5; i++) {
-        if (map.getLayer(`route-line-${i}`)) map.removeLayer(`route-line-${i}`);
-        if (map.getLayer(`route-glow-${i}`)) map.removeLayer(`route-glow-${i}`);
-        if (map.getLayer(`route-casing-${i}`)) map.removeLayer(`route-casing-${i}`);
-        if (map.getSource(`route-source-${i}`)) map.removeSource(`route-source-${i}`);
-      }
-
-      const activeId =
-        selectedRouteIdRef.current ??
-        validRoutes.find((r) => r.is_recommended)?.route_id ??
-        validRoutes[0].route_id;
-
-      // Draw non-selected routes first so the active/recommended route always sits on top
-      const ordered = [...validRoutes].sort((a, b) => {
-        const aScore = a.route_id === activeId ? 2 : a.is_recommended ? 1 : 0;
-        const bScore = b.route_id === activeId ? 2 : b.is_recommended ? 1 : 0;
-        return aScore - bScore;
-      });
-
-      const bounds = new maplibregl.LngLatBounds();
-      const useDarkCasing = activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'esri';
-
-      ordered.forEach((route, idx) => {
-        const sourceId = `route-source-${idx + 1}`;
-        const casingLayerId = `route-casing-${idx + 1}`;
-        const glowLayerId = `route-glow-${idx + 1}`;
-        const lineLayerId = `route-line-${idx + 1}`;
-        const isPrimary = route.route_id === activeId;
-        const color = route.congestion_color || (route.is_recommended ? '#10B981' : '#F59E0B');
-
-        const geojson = {
-          type: 'Feature',
-          properties: { color, name: route.route_name },
-          geometry: { type: 'LineString', coordinates: route.coordinates }
-        };
-
-        map.addSource(sourceId, { type: 'geojson', data: geojson as any });
-
-        // High-contrast casing outline so routes pop clearly even on busy OpenStreetMap Streets tiles
-        map.addLayer({
-          id: casingLayerId,
-          type: 'line',
-          source: sourceId,
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': useDarkCasing ? '#020617' : '#FFFFFF',
-            'line-width': isPrimary ? 10.5 : 7,
-            'line-opacity': isPrimary ? 0.92 : 0.78
-          }
+      if (idx === 0) {
+        layer.on('loading', () => {
+          if (loadingTimerRef.current !== null) return;
+          loadingTimerRef.current = window.setTimeout(() => {
+            setIsTilesLoading(true);
+            loadingTimerRef.current = null;
+          }, 350);
         });
-
-        // Soft glow layer
-        map.addLayer({
-          id: glowLayerId,
-          type: 'line',
-          source: sourceId,
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': color,
-            'line-width': isPrimary ? 13 : 8,
-            'line-opacity': isPrimary ? 0.35 : 0.18,
-            'line-blur': 3
+        layer.on('load', () => {
+          if (loadingTimerRef.current !== null) {
+            window.clearTimeout(loadingTimerRef.current);
+            loadingTimerRef.current = null;
           }
+          setIsTilesLoading(false);
         });
+      }
 
-        // Main colored traffic line
-        map.addLayer({
-          id: lineLayerId,
-          type: 'line',
-          source: sourceId,
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': color,
-            'line-width': isPrimary ? 6 : 3.5,
-            'line-opacity': isPrimary ? 1 : 0.78
+      // Single automatic retry on transient mobile cellular drop
+      layer.on('tileerror', (evt: L.TileErrorEvent) => {
+        const img = evt.tile as HTMLImageElement & { _ftRetried?: boolean };
+        if (!img || img._ftRetried || !img.src) return;
+        img._ftRetried = true;
+        const origSrc = img.src;
+        window.setTimeout(() => {
+          if (img.isConnected) {
+            img.src = origSrc.includes('?') ? `${origSrc}&r=1` : `${origSrc}?r=1`;
           }
-        });
-
-        route.coordinates.forEach(([lng, lat]) => {
-          if (typeof lng === 'number' && typeof lat === 'number') {
-            bounds.extend([lng, lat]);
-          }
-        });
+        }, 1600);
       });
 
-      // Place Origin (A) & Destination (B) markers for the active route
-      clearEndpointMarkers();
-      const primaryRoute = ordered[ordered.length - 1];
-      if (primaryRoute && primaryRoute.coordinates.length >= 2) {
-        const start = primaryRoute.coordinates[0];
-        const end = primaryRoute.coordinates[primaryRoute.coordinates.length - 1];
-
-        const makePin = (label: string, bg: string) => {
-          const el = document.createElement('div');
-          el.className = 'w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-extrabold text-white border-2 border-white shadow-xl pointer-events-none select-none';
-          el.style.backgroundColor = bg;
-          el.style.zIndex = '25';
-          el.textContent = label;
-          return el;
-        };
-
-        endpointMarkersRef.current.push(
-          new maplibregl.Marker({ element: makePin('A', '#10B981'), anchor: 'center' })
-            .setLngLat([start[0], start[1]])
-            .addTo(map),
-          new maplibregl.Marker({ element: makePin('B', '#EF4444'), anchor: 'center' })
-            .setLngLat([end[0], end[1]])
-            .addTo(map)
-        );
-      }
-
-      if (fitBounds && !bounds.isEmpty()) {
-        const boundsKey = `${primaryRoute?.coordinates?.[0]?.join(',')}|${primaryRoute?.coordinates?.[primaryRoute.coordinates.length - 1]?.join(',')}|${validRoutes.length}`;
-        if (boundsKey !== lastBoundsKeyRef.current) {
-          lastBoundsKeyRef.current = boundsKey;
-          const isNarrow = window.innerWidth < 640;
-          map.stop();
-          map.fitBounds(bounds, {
-            padding: isNarrow
-              ? { top: 105, bottom: 96, left: 40, right: 52 }
-              : { top: 100, bottom: 95, left: 75, right: 75 },
-            maxZoom: 14,
-            duration: 650,
-            essential: true
-          });
-        }
-      }
-    } catch {
-      // Style may still be finalizing; style.load / idle retry will render it cleanly
-    }
+      layer.addTo(tileGroup);
+    });
   };
 
-  const mapMountedRef = useRef<boolean>(false);
-
-  // Helper to keep the user's live GPS dot attached even across style switches
-  const ensureGpsMarker = (map: maplibregl.Map) => {
-    const loc = gpsLocationRef.current;
-    if (!loc) {
-      if (gpsMarkerRef.current) {
-        gpsMarkerRef.current.remove();
-        gpsMarkerRef.current = null;
-      }
-      return;
-    }
-    const html = `<div style="font-size:11px;"><strong>Your Live GPS Location</strong><div style="font-size:10px;opacity:0.75;">${loc.lat.toFixed(5)}° N, ${loc.lon.toFixed(5)}° E${loc.accuracy ? ` (±${Math.round(loc.accuracy)} m)` : ''}</div></div>`;
-    if (gpsMarkerRef.current) {
-      gpsMarkerRef.current.setLngLat([loc.lon, loc.lat]);
-      const existingPopup = gpsMarkerRef.current.getPopup();
-      if (existingPopup) {
-        existingPopup.setHTML(html);
-      } else {
-        gpsMarkerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(html));
-      }
-      const el = gpsMarkerRef.current.getElement();
-      el.style.zIndex = '30';
-      if (!el.isConnected) {
-        gpsMarkerRef.current.addTo(map);
-      }
-    } else {
-      // Never put CSS transform animations directly on the marker root (MapLibre owns its transform)
-      const wrapper = document.createElement('div');
-      wrapper.className = 'relative flex items-center justify-center w-8 h-8 cursor-pointer';
-      wrapper.style.zIndex = '30';
-      const ring = document.createElement('span');
-      ring.className = 'absolute inline-flex w-full h-full rounded-full bg-blue-500/40 animate-ping';
-      const halo = document.createElement('span');
-      halo.className = 'absolute inline-flex w-6 h-6 rounded-full bg-blue-500/25';
-      const dot = document.createElement('span');
-      dot.className = 'relative inline-flex w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md';
-      wrapper.appendChild(ring);
-      wrapper.appendChild(halo);
-      wrapper.appendChild(dot);
-
-      gpsMarkerRef.current = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
-        .setLngLat([loc.lon, loc.lat])
-        .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(html))
-        .addTo(map);
-    }
-  };
-
-  // Re-applies active routes (or All-India corridors when empty) + GPS dot cleanly on style.load
-  const applyStyleOverlays = (map: maplibregl.Map, fitBounds = false) => {
-    if (!mapMountedRef.current) return;
-    const hasActiveRoutes =
-      Array.isArray(activeRoutesRef.current) &&
-      activeRoutesRef.current.some(hasValidCoords);
-
-    if (hasActiveRoutes) {
-      removeCorridorsOverlay(map);
-      renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds, forceReplace: false });
-    } else if (showCorridorsRef.current) {
-      addCorridorsOverlay(map);
-    } else {
-      removeCorridorsOverlay(map);
-    }
-    ensureGpsMarker(map);
-  };
-
-  const applyBasemapStyle = (map: maplibregl.Map, key: BasemapKey) => {
-    activeBasemapRef.current = key;
-    setActiveBasemap(key);
-    // diff: false ensures clean swap between Carto, OpenFreeMap, and Esri styles
-    map.setStyle(BASEMAP_STYLES[key].style as any, { diff: false });
-
-    const reapply = () => applyStyleOverlays(map, false);
-    map.once('style.load', reapply);
-    map.once('idle', reapply);
-  };
-
-  // Initialize MapLibre GL centered on All of India
+  // Initialize Leaflet Map once (zero WebGL, synchronous fitBounds, instant rendering)
   useEffect(() => {
     if (!mapContainerRef.current) return;
-    mapMountedRef.current = true;
 
     const initialKey: BasemapKey = defaultBasemap ?? (isDark ? 'vector' : 'light');
     activeBasemapRef.current = initialKey;
     const isNarrow = window.innerWidth < 640;
 
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      style: BASEMAP_STYLES[initialKey].style,
-      center: [78.9629, 21.8], // Center of India (Kashmir to Kanyakumari, Gujarat to Arunachal)
-      zoom: isNarrow ? 3.8 : 4.5,
-      pitch: isNarrow ? 12 : 28,
-      bearing: 0,
-      maxPitch: 60,
-      minPitch: 0,
-      fadeDuration: 0,
-      renderWorldCopies: false,
-      maxTileCacheSize: 80,
-      antialias: true
+    const map = L.map(mapContainerRef.current, {
+      center: [21.8, 78.9629],
+      zoom: isNarrow ? 4 : 5,
+      minZoom: 3,
+      maxZoom: 19,
+      zoomControl: false,
+      attributionControl: true,
+      preferCanvas: false,
+      worldCopyJump: false
     });
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
-    mapRef.current = map;
+    // Dedicated z-index panes keep overlays crisp above tiles at all times
+    const corridorPane = map.createPane('corridorPane');
+    corridorPane.style.zIndex = '410';
+    const routePane = map.createPane('routePane');
+    routePane.style.zIndex = '420';
 
-    // ResizeObserver guarantees crisp full-bleed canvas with zero blank/stretched edges
+    L.control.zoom({ position: 'topright' }).addTo(map);
+    map.attributionControl.setPrefix(false);
+
+    tileGroupRef.current = L.layerGroup().addTo(map);
+    corridorsGroupRef.current = L.layerGroup().addTo(map);
+    routesGroupRef.current = L.layerGroup().addTo(map);
+    endpointsGroupRef.current = L.layerGroup().addTo(map);
+    poiGroupRef.current = L.layerGroup().addTo(map);
+    gpsGroupRef.current = L.layerGroup().addTo(map);
+
+    mapRef.current = map;
+    mountBasemapLayers(initialKey);
+
+    // Frame All of India immediately (route effect below overrides synchronously if routes already exist)
+    map.fitBounds(INDIA_BOUNDS, {
+      ...getIndiaPadding(isNarrow),
+      animate: false
+    });
+
+    // Keep canvas sized correctly on layout changes, mobile address-bar collapse, and fullscreen toggles
     const ro = new ResizeObserver(() => {
-      if (mapMountedRef.current) {
-        map.resize();
-      }
+      map.invalidateSize({ animate: false });
     });
     ro.observe(mapContainerRef.current);
 
-    // Re-apply overlays strictly on style.load / load (never spam styledata!)
-    map.on('style.load', () => {
-      applyStyleOverlays(map, false);
-    });
-
-    map.on('load', () => {
-      map.resize();
-      applyStyleOverlays(map, activeRoutesRef.current.length > 0);
-    });
-
-    // Throttled probe calculation on mouse movement
     let lastProbeTime = 0;
-
-    map.on('mousemove', (e) => {
-      const { lng, lat } = e.lngLat;
+    const updateHoverMetrics = (lat: number, lng: number) => {
       setCursorCoords({ lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)) });
-
       const now = Date.now();
-      if (now - lastProbeTime > 120) {
-        lastProbeTime = now;
+      if (now - lastProbeTime <= 120) return;
+      lastProbeTime = now;
 
-        const hour = new Date().getHours();
-        const isPeak = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
-        const latVariance = Math.sin(lat * 80) * Math.cos(lng * 80);
+      const hour = new Date().getHours();
+      const isPeak = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 19);
+      const latVariance = Math.sin(lat * 80) * Math.cos(lng * 80);
 
-        let congestionPct = Math.round(35 + (isPeak ? 35 : 10) + latVariance * 25);
-        congestionPct = Math.max(8, Math.min(94, congestionPct));
+      let congestionPct = Math.round(35 + (isPeak ? 35 : 10) + latVariance * 25);
+      congestionPct = Math.max(8, Math.min(94, congestionPct));
 
-        let level = 'Low';
-        let color = '#10B981';
-        let status = 'Free Flow';
-        const speed = Math.round(90 - congestionPct * 0.7);
+      let level = 'Low';
+      let color = '#10B981';
+      let status = 'Free Flow';
+      const speed = Math.round(90 - congestionPct * 0.7);
 
-        if (congestionPct > 80) {
-          level = 'Severe';
-          color = '#EF4444';
-          status = 'Gridlock Queue';
-        } else if (congestionPct > 60) {
-          level = 'Heavy';
-          color = '#F97316';
-          status = 'Heavy Congestion';
-        } else if (congestionPct > 30) {
-          level = 'Moderate';
-          color = '#F59E0B';
-          status = 'Moderate Flow';
-        }
-
-        const estVehicles = Math.round(congestionPct * 42 + 250);
-        const density = Math.round(estVehicles / Math.max(speed, 12));
-        let locName = 'Global Highway Sector';
-        if (lat >= 6.5 && lat <= 37.5 && lng >= 68.0 && lng <= 97.5) {
-          if (lng >= 88.5) locName = 'North-East & East India';
-          else if (lat >= 25.0) locName = 'North India';
-          else if (lat <= 15.5) locName = 'South India';
-          else if (lng <= 75.5) locName = 'West India';
-          else if (lng >= 82.0) locName = 'East India';
-          else locName = 'Central India';
-        }
-        const road = latVariance > 0 ? 'National / Express Corridor' : 'Regional Highway Network';
-
-        setHoverInfo({
-          locationName: locName,
-          roadName: road,
-          speed,
-          density,
-          congestionPct,
-          level,
-          color,
-          status
-        });
+      if (congestionPct > 80) {
+        level = 'Severe';
+        color = '#EF4444';
+        status = 'Gridlock Queue';
+      } else if (congestionPct > 60) {
+        level = 'Heavy';
+        color = '#F97316';
+        status = 'Heavy Congestion';
+      } else if (congestionPct > 30) {
+        level = 'Moderate';
+        color = '#F59E0B';
+        status = 'Moderate Flow';
       }
+
+      const estVehicles = Math.round(congestionPct * 42 + 250);
+      const density = Math.round(estVehicles / Math.max(speed, 12));
+      let locName = 'Global Highway Sector';
+      if (lat >= 6.5 && lat <= 37.5 && lng >= 68.0 && lng <= 97.5) {
+        if (lng >= 88.5) locName = 'North-East & East India';
+        else if (lat >= 25.0) locName = 'North India';
+        else if (lat <= 15.5) locName = 'South India';
+        else if (lng <= 75.5) locName = 'West India';
+        else if (lng >= 82.0) locName = 'East India';
+        else locName = 'Central India';
+      }
+      const road = latVariance > 0 ? 'National / Express Corridor' : 'Regional Highway Network';
+
+      setHoverInfo({
+        locationName: locName,
+        roadName: road,
+        speed,
+        density,
+        congestionPct,
+        level,
+        color,
+        status
+      });
+    };
+
+    map.on('mousemove', (e: L.LeafletMouseEvent) => {
+      updateHoverMetrics(e.latlng.lat, e.latlng.lng);
     });
 
-    // Map click/tap handler for telemetry probe
-    map.on('click', async (e) => {
-      const { lng, lat } = e.lngLat;
+    map.on('click', async (e: L.LeafletMouseEvent) => {
+      const { lat, lng } = e.latlng;
+      updateHoverMetrics(lat, lng);
       setPinnedCoords({ lat, lng });
-      setCursorCoords({ lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)) });
+
       try {
         const res = await apiFetch('/api/traffic/probe', {
           method: 'POST',
@@ -722,155 +532,248 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         });
         if (!res.ok) return;
         const data = await res.json();
-        if (onLocationSelect) {
-          onLocationSelect(data);
+        if (onLocationSelectRef.current) {
+          onLocationSelectRef.current(data);
         }
       } catch (err) {
         console.warn('Probe error:', err);
       }
     });
 
-    // Error fallback to Carto Light vector / Esri Canvas only if a basemap style itself fails to load
-    map.on('error', (e: any) => {
-      const msg = String(e?.error?.message || '');
-      const isTileError = Boolean(e?.tile);
-      if (isTileError) return;
-      if (!msg.includes('style') && !msg.includes('Failed to fetch')) return;
-      if (activeBasemapRef.current === 'osm') {
-        console.warn('OpenFreeMap style unavailable, switching to Carto Light vector fallback');
-        applyBasemapStyle(map, 'light');
-      } else if (activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'light') {
-        console.warn('Switching to ESRI Canvas fallback due to style error:', e.error);
-        applyBasemapStyle(map, 'esri');
-      }
-    });
-
     return () => {
-      mapMountedRef.current = false;
-      ro.disconnect();
-      clearEndpointMarkers();
-      poiMarkersRef.current.forEach((m) => m.remove());
-      poiMarkersRef.current = [];
-      if (gpsMarkerRef.current) {
-        gpsMarkerRef.current.remove();
-        gpsMarkerRef.current = null;
+      if (loadingTimerRef.current !== null) {
+        window.clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
       }
+      ro.disconnect();
       map.remove();
+      mapRef.current = null;
+      tileGroupRef.current = null;
+      corridorsGroupRef.current = null;
+      routesGroupRef.current = null;
+      endpointsGroupRef.current = null;
+      poiGroupRef.current = null;
+      gpsGroupRef.current = null;
+      gpsMarkerRef.current = null;
+      gpsCircleRef.current = null;
+      selectedMarkerRef.current = null;
     };
   }, []);
 
-  // Automatically sync basemap with Light/Dark theme switch (without touching Canvas or Streets if user picked them)
+  // Automatically sync basemap with Light/Dark theme switch (leaves Streets/Satellite untouched)
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
+    if (!mapRef.current) return;
     const current = activeBasemapRef.current;
     const target: BasemapKey = isDark ? 'vector' : 'light';
     if (current === target) return;
     if (current === 'vector' || current === 'light') {
-      applyBasemapStyle(map, target);
+      activeBasemapRef.current = target;
+      setActiveBasemap(target);
+      mountBasemapLayers(target);
     }
   }, [isDark]);
 
-  // Handle Dynamic Route Rendering when activeRoutes, selectedRouteId, or showCorridors changes
+  // Synchronous route + corridor + A/B marker rendering (zero style.load race, zero overlapping A/B pins!)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    const corridorsGroup = corridorsGroupRef.current;
+    const routesGroup = routesGroupRef.current;
+    const endpointsGroup = endpointsGroupRef.current;
+    if (!map || !corridorsGroup || !routesGroup || !endpointsGroup) return;
 
-    const hasValidRoutes = activeRoutes && activeRoutes.some(hasValidCoords);
-    if (!hasValidRoutes) {
+    const validRoutes = (activeRoutes || []).filter(hasValidCoords);
+
+    corridorsGroup.clearLayers();
+    routesGroup.clearLayers();
+    endpointsGroup.clearLayers();
+
+    if (validRoutes.length === 0) {
       lastBoundsKeyRef.current = '';
-      clearEndpointMarkers();
-      clearRouteLayers(map);
-      if (showCorridorsRef.current) {
-        addCorridorsOverlay(map);
-      } else {
-        removeCorridorsOverlay(map);
+      if (showCorridors) {
+        STATIC_INDIA_CORRIDORS.forEach((corridor) => {
+          const pts = toLatLngs(corridor.coords);
+          if (pts.length < 2) return;
+          // Soft outer glow
+          L.polyline(pts, {
+            pane: 'corridorPane',
+            color: corridor.color,
+            weight: 8,
+            opacity: 0.25,
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
+          }).addTo(corridorsGroup);
+          // Crisp corridor line
+          L.polyline(pts, {
+            pane: 'corridorPane',
+            color: corridor.color,
+            weight: 3.8,
+            opacity: 0.88,
+            lineCap: 'round',
+            lineJoin: 'round'
+          })
+            .bindPopup(
+              `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(corridor.name)}</strong><div style="font-size:10px;opacity:0.75;margin-top:2px;">${escapeHtml(corridor.congestion)} • Pan-India Highway</div></div>`
+            )
+            .addTo(corridorsGroup);
+        });
       }
       return;
     }
 
-    removeCorridorsOverlay(map);
-    renderRoutesOnMap(map, activeRoutes, { fitBounds: true, forceReplace: true });
-    // Single safety check if a style transition was still finishing when routes arrived
-    const onIdle = () => {
-      if (!mapMountedRef.current) return;
-      removeCorridorsOverlay(map);
-      renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds: false, forceReplace: false });
-      ensureGpsMarker(map);
-    };
-    map.once('idle', onIdle);
-    return () => {
-      map.off('idle', onIdle);
-    };
-  }, [activeRoutes, effectiveSelectedRouteId, showCorridors]);
+    const activeId =
+      effectiveSelectedRouteId ??
+      validRoutes.find((r) => r.is_recommended)?.route_id ??
+      validRoutes[0].route_id;
 
-  // Handle selectedLocation flyTo (supports custom zoom and safe popup label)
+    // Non-selected routes underneath, selected/recommended route cleanly on top
+    const ordered = [...validRoutes].sort((a, b) => {
+      const aScore = a.route_id === activeId ? 2 : a.is_recommended ? 1 : 0;
+      const bScore = b.route_id === activeId ? 2 : b.is_recommended ? 1 : 0;
+      return aScore - bScore;
+    });
+
+    const casingColor = BASEMAP_CONFIGS[activeBasemap].darkCasing ? '#020617' : '#FFFFFF';
+    const allBounds = L.latLngBounds([]);
+
+    ordered.forEach((route) => {
+      const pts = toLatLngs(route.coordinates);
+      if (pts.length < 2) return;
+      const isPrimary = route.route_id === activeId;
+      const color = route.congestion_color || (route.is_recommended ? '#10B981' : '#F59E0B');
+
+      // High-contrast casing
+      L.polyline(pts, {
+        pane: 'routePane',
+        color: casingColor,
+        weight: isPrimary ? 10.5 : 7,
+        opacity: isPrimary ? 0.94 : 0.78,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(routesGroup);
+
+      // Soft glow
+      L.polyline(pts, {
+        pane: 'routePane',
+        color,
+        weight: isPrimary ? 13 : 8.5,
+        opacity: isPrimary ? 0.28 : 0.16,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(routesGroup);
+
+      // Main clickable route line
+      const line = L.polyline(pts, {
+        pane: 'routePane',
+        color,
+        weight: isPrimary ? 6 : 3.5,
+        opacity: isPrimary ? 1 : 0.8,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(routesGroup);
+
+      line.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        setInternalSelectedRouteId(route.route_id);
+        if (onSelectRoute) onSelectRoute(route.route_id);
+      });
+
+      pts.forEach((pt) => allBounds.extend(pt));
+    });
+
+    const primaryRoute = ordered[ordered.length - 1];
+    const primaryPts = primaryRoute ? toLatLngs(primaryRoute.coordinates) : [];
+    if (primaryPts.length >= 2) {
+      const startPt = primaryPts[0];
+      const endPt = primaryPts[primaryPts.length - 1];
+
+      const makePinIcon = (label: string, bg: string) =>
+        L.divIcon({
+          className: 'ft-div-icon',
+          html: `<div style="width:28px;height:28px;border-radius:9999px;background:${bg};color:#fff;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;user-select:none;">${label}</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+
+      L.marker(startPt, { icon: makePinIcon('A', '#10B981'), zIndexOffset: 500 })
+        .bindPopup(`<div style="font-size:11px;"><strong>Origin (A)</strong><div>${escapeHtml(originLabel || 'Start')}</div></div>`)
+        .addTo(endpointsGroup);
+
+      L.marker(endPt, { icon: makePinIcon('B', '#EF4444'), zIndexOffset: 510 })
+        .bindPopup(`<div style="font-size:11px;"><strong>Destination (B)</strong><div>${escapeHtml(destinationLabel || 'End')}</div></div>`)
+        .addTo(endpointsGroup);
+
+      const boundsKey = `${startPt[0].toFixed(4)},${startPt[1].toFixed(4)}|${endPt[0].toFixed(4)},${endPt[1].toFixed(4)}|${validRoutes.length}`;
+      if (allBounds.isValid() && boundsKey !== lastBoundsKeyRef.current) {
+        const isInitialMountFit = lastBoundsKeyRef.current === '';
+        lastBoundsKeyRef.current = boundsKey;
+        const isNarrow = window.innerWidth < 640;
+        map.invalidateSize({ animate: false });
+        map.fitBounds(allBounds, {
+          ...getRoutePadding(isNarrow),
+          maxZoom: 14,
+          animate: !isInitialMountFit,
+          duration: 0.55
+        });
+      }
+    }
+  }, [activeRoutes, effectiveSelectedRouteId, showCorridors, activeBasemap, originLabel, destinationLabel]);
+
+  // Handle selectedLocation focus (single-point cyan marker + flyTo)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+
     if (!selectedLocation) {
-      if (markerRef.current) {
-        markerRef.current.remove();
-        markerRef.current = null;
+      if (selectedMarkerRef.current) {
+        selectedMarkerRef.current.remove();
+        selectedMarkerRef.current = null;
       }
       return;
     }
-    setPinnedCoords({ lat: selectedLocation.lat, lng: selectedLocation.lon });
 
-    // Prevent stale single-point zoom (<= 13) from fighting an active multi-point route fitBounds,
-    // while still allowing deep zooms (turn-by-turn steps at zoom 14, POIs at zoom 15)
+    const { lat, lon, name, zoom } = selectedLocation;
+    setPinnedCoords({ lat, lng: lon });
+
     const hasRoutes = activeRoutesRef.current && activeRoutesRef.current.some(hasValidCoords);
-    const targetZoom = selectedLocation.zoom ?? 12.5;
+    const targetZoom = zoom ?? 13;
     if (!hasRoutes || targetZoom >= 13.5) {
-      map.stop();
-      map.flyTo({
-        center: [selectedLocation.lon, selectedLocation.lat],
-        zoom: targetZoom,
-        pitch: tiltAngle,
-        duration: 900,
-        essential: true
-      });
+      map.flyTo([lat, lon], targetZoom, { duration: 0.7 });
     }
 
-    const popupHtml = selectedLocation.name
-      ? `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(selectedLocation.name)}</strong><div style="font-size:10px;opacity:0.75;margin-top:2px;">${selectedLocation.lat.toFixed(4)}° N, ${selectedLocation.lon.toFixed(4)}° E</div></div>`
+    const popupHtml = name
+      ? `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(name)}</strong><div style="font-size:10px;opacity:0.75;margin-top:2px;">${lat.toFixed(4)}° N, ${lon.toFixed(4)}° E</div></div>`
       : '';
 
-    if (markerRef.current) {
-      markerRef.current.setLngLat([selectedLocation.lon, selectedLocation.lat]);
-      if (popupHtml) {
-        const existingPopup = markerRef.current.getPopup();
-        if (existingPopup) existingPopup.setHTML(popupHtml);
-        else markerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
-      }
-      markerRef.current.getElement().style.zIndex = '20';
+    if (selectedMarkerRef.current) {
+      selectedMarkerRef.current.setLatLng([lat, lon]);
+      if (popupHtml) selectedMarkerRef.current.bindPopup(popupHtml);
     } else {
-      const el = document.createElement('div');
-      el.className = 'w-5 h-5 rounded-full bg-cyan-500 border-2 border-white shadow-[0_0_12px_#06b6d4] animate-pulse';
-      el.style.zIndex = '20';
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([selectedLocation.lon, selectedLocation.lat]);
-      if (popupHtml) {
-        marker.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
-      }
-      markerRef.current = marker.addTo(map);
+      const icon = L.divIcon({
+        className: 'ft-div-icon',
+        html: `<div class="relative flex items-center justify-center w-6 h-6"><span class="absolute inline-flex w-full h-full rounded-full bg-cyan-400/50 animate-ping"></span><span class="relative inline-flex w-4 h-4 rounded-full bg-cyan-500 border-2 border-white shadow-md"></span></div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
+      const marker = L.marker([lat, lon], { icon, zIndexOffset: 250 }).addTo(map);
+      if (popupHtml) marker.bindPopup(popupHtml);
+      selectedMarkerRef.current = marker;
     }
   }, [selectedLocation]);
 
   // Handle Public Places / POI Markers
   useEffect(() => {
     const map = mapRef.current;
-    poiMarkersRef.current.forEach((m) => m.remove());
-    poiMarkersRef.current = [];
-    if (!map || !Array.isArray(poiMarkers) || poiMarkers.length === 0) return;
+    const poiGroup = poiGroupRef.current;
+    if (!map || !poiGroup) return;
 
-    const bounds = new maplibregl.LngLatBounds();
+    poiGroup.clearLayers();
+    if (!Array.isArray(poiMarkers) || poiMarkers.length === 0) return;
+
+    const bounds = L.latLngBounds([]);
     poiMarkers.forEach((p) => {
-      const el = document.createElement('div');
-      el.className = 'w-4 h-4 rounded-full bg-amber-500 border-2 border-white shadow-md cursor-pointer';
-      el.style.zIndex = '15';
-      el.title = p.name;
-
       const gmapsUrl = buildGoogleMapsLocationUrl(p.lat, p.lon);
       const html = `
         <div style="font-size:12px;max-width:240px;line-height:1.35;">
@@ -881,40 +784,88 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         </div>
       `;
 
-      const m = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([p.lon, p.lat])
-        .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html))
-        .addTo(map);
-      poiMarkersRef.current.push(m);
-      bounds.extend([p.lon, p.lat]);
+      const icon = L.divIcon({
+        className: 'ft-div-icon',
+        html: `<div style="width:16px;height:16px;border-radius:9999px;background:#F59E0B;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+
+      L.marker([p.lat, p.lon], { icon, title: p.name, zIndexOffset: 150 })
+        .bindPopup(html)
+        .addTo(poiGroup);
+      bounds.extend([p.lat, p.lon]);
     });
 
-    if (!bounds.isEmpty() && (!activeRoutesRef.current || !activeRoutesRef.current.some(hasValidCoords))) {
+    if (bounds.isValid() && (!activeRoutesRef.current || !activeRoutesRef.current.some(hasValidCoords))) {
       const isNarrow = window.innerWidth < 640;
-      map.stop();
       map.fitBounds(bounds, {
-        padding: isNarrow
-          ? { top: 100, bottom: 96, left: 40, right: 50 }
-          : { top: 95, bottom: 90, left: 65, right: 65 },
+        ...getRoutePadding(isNarrow),
         maxZoom: 14,
-        duration: 800,
-        essential: true
+        animate: true,
+        duration: 0.6
       });
     }
   }, [poiMarkers]);
 
-  // Handle User GPS Location Pulsing Blue Dot (unified with style.load/idle recovery)
+  // Handle Live User GPS Pulsing Blue Dot + Accuracy Ring (always highest z-index, survives basemap switches)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    ensureGpsMarker(map);
+    const gpsGroup = gpsGroupRef.current;
+    if (!map || !gpsGroup) return;
+
+    if (!gpsLocation) {
+      gpsGroup.clearLayers();
+      gpsMarkerRef.current = null;
+      gpsCircleRef.current = null;
+      return;
+    }
+
+    const pos: L.LatLngTuple = [gpsLocation.lat, gpsLocation.lon];
+    const html = `<div style="font-size:11px;"><strong>Your Live GPS Location</strong><div style="font-size:10px;opacity:0.75;">${gpsLocation.lat.toFixed(5)}° N, ${gpsLocation.lon.toFixed(5)}° E${gpsLocation.accuracy ? ` (±${Math.round(gpsLocation.accuracy)} m)` : ''}</div></div>`;
+
+    if (gpsLocation.accuracy && gpsLocation.accuracy > 0 && gpsLocation.accuracy < 5000) {
+      if (gpsCircleRef.current) {
+        gpsCircleRef.current.setLatLng(pos).setRadius(gpsLocation.accuracy);
+      } else {
+        gpsCircleRef.current = L.circle(pos, {
+          radius: gpsLocation.accuracy,
+          color: '#2563EB',
+          weight: 1,
+          opacity: 0.45,
+          fillColor: '#3B82F6',
+          fillOpacity: 0.14,
+          interactive: false
+        }).addTo(gpsGroup);
+      }
+    } else if (gpsCircleRef.current) {
+      gpsCircleRef.current.remove();
+      gpsCircleRef.current = null;
+    }
+
+    if (gpsMarkerRef.current) {
+      gpsMarkerRef.current.setLatLng(pos);
+      const popup = gpsMarkerRef.current.getPopup();
+      if (popup) popup.setContent(html);
+      else gpsMarkerRef.current.bindPopup(html);
+    } else {
+      const icon = L.divIcon({
+        className: 'ft-div-icon',
+        html: `<div class="relative flex items-center justify-center w-8 h-8"><span class="absolute inline-flex w-full h-full rounded-full bg-blue-500/40 animate-ping"></span><span class="absolute inline-flex w-6 h-6 rounded-full bg-blue-500/25"></span><span class="relative inline-flex w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md"></span></div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+      gpsMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 900 })
+        .bindPopup(html)
+        .addTo(gpsGroup);
+    }
   }, [gpsLocation]);
 
   // Sync fullscreen state with native browser Fullscreen API
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
-      window.setTimeout(() => mapRef.current?.resize(), 120);
+      window.setTimeout(() => mapRef.current?.invalidateSize({ animate: false }), 120);
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
@@ -937,61 +888,38 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
     setIsFullscreen((prev) => {
       const next = !prev;
-      window.setTimeout(() => mapRef.current?.resize(), 120);
+      window.setTimeout(() => mapRef.current?.invalidateSize({ animate: false }), 120);
       return next;
     });
   };
 
   const toggleTilt = () => {
-    const map = mapRef.current;
-    if (!map) return;
-    const nextTilt = tiltAngle >= 45 ? 0 : tiltAngle >= 20 ? 48 : 28;
-    setTiltAngle(nextTilt);
-    map.stop();
-    map.easeTo({ pitch: nextTilt, duration: 600, essential: true });
+    setIs3DTilt((prev) => !prev);
+    window.setTimeout(() => mapRef.current?.invalidateSize({ animate: false }), 320);
   };
 
   const recenterOnGps = () => {
     const map = mapRef.current;
     if (!map || !gpsLocation) return;
-    map.stop();
-    map.flyTo({
-      center: [gpsLocation.lon, gpsLocation.lat],
-      zoom: 15,
-      essential: true,
-      duration: 750
-    });
-    ensureGpsMarker(map);
+    map.flyTo([gpsLocation.lat, gpsLocation.lon], 15, { duration: 0.65 });
   };
 
   const resetToAllIndia = () => {
     const map = mapRef.current;
     if (!map) return;
     const isNarrow = window.innerWidth < 640;
-    const targetPitch = isNarrow ? 12 : 28;
-    map.stop();
-    map.fitBounds(
-      [
-        [68.1, 6.7], // Southwest India (Gujarat / Kerala / Kanyakumari)
-        [97.4, 35.8] // Northeast / North India (Ladakh / Arunachal Pradesh)
-      ],
-      {
-        padding: isNarrow
-          ? { top: 82, bottom: 90, left: 18, right: 28 }
-          : { top: 75, bottom: 75, left: 50, right: 55 },
-        pitch: targetPitch,
-        bearing: 0,
-        duration: 850,
-        essential: true
-      }
-    );
-    setTiltAngle(targetPitch);
+    map.fitBounds(INDIA_BOUNDS, {
+      ...getIndiaPadding(isNarrow),
+      animate: true,
+      duration: 0.65
+    });
   };
 
   const switchBasemap = (key: BasemapKey) => {
-    const map = mapRef.current;
-    if (!map || key === activeBasemapRef.current) return;
-    applyBasemapStyle(map, key);
+    if (key === activeBasemapRef.current) return;
+    activeBasemapRef.current = key;
+    setActiveBasemap(key);
+    mountBasemapLayers(key);
   };
 
   const handleSelectRoutePill = (routeId: string) => {
@@ -1017,21 +945,31 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Interactive 3D Map Card */}
+      {/* Interactive All-India Map Card (Leaflet engine — fast tiles, zero WebGL glitches) */}
       <div
         ref={mapWrapperRef}
         className={`relative w-full ${
           isFullscreen
             ? 'fixed inset-0 z-[100] h-screen w-screen rounded-none border-0'
             : `${heightClass} rounded-2xl border border-slate-200 dark:border-cyan-500/25 shadow-elevated`
-        } overflow-hidden bg-navy-900`}
+        } overflow-hidden bg-slate-200 dark:bg-navy-900`}
       >
-        <div ref={mapContainerRef} className="w-full h-full" />
+        {/* Optional CSS 3D Perspective Stage (keeps all buttons/HUD flat and crisp!) */}
+        <div
+          className="w-full h-full transition-transform duration-300 ease-out"
+          style={
+            is3DTilt
+              ? { transform: 'perspective(1200px) rotateX(18deg) scale(1.16)', transformOrigin: 'center center' }
+              : undefined
+          }
+        >
+          <div ref={mapContainerRef} className="w-full h-full" />
+        </div>
 
-        {/* Top Floating Controls (Legend, Basemap, All India, Recenter GPS, Tilt & Fullscreen) - compact on mobile */}
-        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-2">
+        {/* Top Floating Controls (Legend, Basemap, All India, Recenter GPS, 2D/3D & Fullscreen) */}
+        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-[600] flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-2">
           <div className="pointer-events-auto flex flex-col items-start gap-1.5 max-w-full sm:max-w-[340px]">
-            {/* Collapsible Traffic Legend (compact toggle pill on mobile, expanded by default on desktop) */}
+            {/* Collapsible Traffic Legend */}
             <div className="bg-navy-900/95 backdrop-blur-md rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs overflow-hidden">
               <button
                 type="button"
@@ -1046,7 +984,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                 </span>
                 <span className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap">
-                    {tiltAngle === 0 ? '2D' : '3D'}
+                    {is3DTilt ? '3D' : '2D'}
                   </span>
                   {isLegendOpen ? (
                     <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
@@ -1091,13 +1029,21 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  {BASEMAP_STYLES[key].label}
+                  {BASEMAP_CONFIGS[key].label}
                 </button>
               ))}
             </div>
+
+            {/* Subtle slow-network loading feedback pill */}
+            {isTilesLoading && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy-900/95 border border-cyan-400/40 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 shadow">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Loading map tiles...</span>
+              </div>
+            )}
           </div>
 
-          {/* All India, Recenter GPS, Perspective Tilt & Fullscreen Controls */}
+          {/* All India, Recenter GPS, 2D/3D & Fullscreen Controls */}
           <div className="pointer-events-auto self-start sm:self-auto flex flex-wrap items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
@@ -1123,11 +1069,15 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             <button
               type="button"
               onClick={toggleTilt}
-              className="bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
-              title="Cycle 2D flat / 3D perspective tilt"
+              className={`bg-navy-900/95 hover:bg-navy-800 border px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                is3DTilt
+                  ? 'text-cyan-700 dark:text-cyan-300 border-cyan-500 ring-1 ring-cyan-500/30'
+                  : 'text-cyan-700 dark:text-cyan-400 border-cyan-300 dark:border-cyan-500/40'
+              }`}
+              title="Toggle 2D Flat / 3D Perspective View"
             >
               <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>{tiltAngle === 0 ? '2D Flat' : `Tilt: ${tiltAngle}°`}</span>
+              <span>{is3DTilt ? '3D Tilt' : '2D Flat'}</span>
             </button>
             <button
               type="button"
@@ -1141,8 +1091,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
           </div>
         </div>
 
-        {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
-        <div className="absolute bottom-2.5 sm:bottom-4 left-2.5 sm:left-4 right-2.5 sm:right-4 z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
+        {/* Bottom Floating Cursor Coordinate & Live Traffic HUD (leaves room for bottom-right attribution) */}
+        <div className="absolute bottom-5 sm:bottom-6 left-2.5 sm:left-4 right-2.5 sm:right-4 z-[600] flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3 bg-navy-900/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xl text-[11px] sm:text-xs">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="p-1.5 sm:p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/40 text-cyan-600 dark:text-cyan-400 shrink-0">
               <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
