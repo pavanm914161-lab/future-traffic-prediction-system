@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api';
 import { LocationAutocomplete, SelectedGeoPoint } from './LocationAutocomplete';
 import { InteractiveMap, PoiMarker } from './InteractiveMap';
@@ -106,10 +106,22 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
   const [destPoint, setDestPoint] = useState<SelectedGeoPoint | null>(null);
   const [mode, setMode] = useState<TransportMode>('car');
 
-  // Map focus & GPS
+  // Map focus & live GPS tracking
   const [focusedLocation, setFocusedLocation] = useState<{ lat: number; lon: number; name?: string; zoom?: number } | null>(null);
   const [gpsLocation, setGpsLocation] = useState<{ lat: number; lon: number; accuracy?: number } | null>(null);
   const [isLocating, setIsLocating] = useState(false);
+  const [isTrackingGps, setIsTrackingGps] = useState(false);
+  const watchIdRef = useRef<number | null>(null);
+  const gpsFirstFixRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, []);
 
   // Route results
   const [routes, setRoutes] = useState<NavRoute[]>([]);
@@ -187,6 +199,8 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
         is_recommended: Boolean(r.is_fastest)
       }));
 
+      // Clear any stale single-point focus so map fits the full route cleanly with no animation conflict
+      setFocusedLocation(null);
       setRoutes(fetched);
       setResolvedStart(data.start_point || null);
       setResolvedDest(data.destination_point || null);
@@ -207,6 +221,7 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
     } else if (destPoint && !originPoint) {
       setFocusedLocation({ lat: destPoint.lat, lon: destPoint.lon, name: destPoint.name, zoom: 11 });
     } else if (originPoint && destPoint) {
+      setFocusedLocation(null);
       calculateRoute(originText, destText, originPoint, destPoint, mode);
     }
   }, [originPoint, destPoint]);
@@ -248,18 +263,44 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
     setFocusedLocation(null);
   };
 
+  const stopGpsTracking = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setIsTrackingGps(false);
+    setIsLocating(false);
+  };
+
   const handleUseGps = () => {
+    if (isTrackingGps) {
+      stopGpsTracking();
+      return;
+    }
     if (!navigator.geolocation) {
       setRouteError('GPS / Geolocation is not supported by this browser.');
       return;
     }
     setIsLocating(true);
+    setIsTrackingGps(true);
     setRouteError(null);
-    navigator.geolocation.getCurrentPosition(
+    gpsFirstFixRef.current = true;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
       async (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
         setGpsLocation({ lat: latitude, lon: longitude, accuracy });
-        setFocusedLocation({ lat: latitude, lon: longitude, name: 'Current GPS Location', zoom: 13 });
+
+        // Only populate origin & fly on the initial fix so continuous GPS tracking
+        // moves the live blue dot smoothly without jumping the camera or re-routing
+        if (!gpsFirstFixRef.current) return;
+        gpsFirstFixRef.current = false;
+        setIsLocating(false);
+
+        if (!destPoint) {
+          setFocusedLocation({ lat: latitude, lon: longitude, name: 'Current GPS Location', zoom: 13.5 });
+        }
+
         try {
           const res = await apiFetch('/api/traffic/probe', {
             method: 'POST',
@@ -283,19 +324,17 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
         } catch {
           setOriginText(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
           setOriginPoint({ name: 'My GPS Location', lat: latitude, lon: longitude });
-        } finally {
-          setIsLocating(false);
         }
       },
       (err) => {
-        setIsLocating(false);
+        stopGpsTracking();
         setRouteError(
           err.code === 1
             ? 'Location permission denied. Please allow GPS access or type your starting location manually.'
             : 'Unable to get your current GPS position. Please type your starting location.'
         );
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
     );
   };
 
@@ -404,11 +443,16 @@ export const IndiaNavigatorView: React.FC<IndiaNavigatorViewProps> = ({ onPredic
               <button
                 type="button"
                 onClick={handleUseGps}
-                disabled={isLocating}
-                className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400 hover:underline flex items-center gap-1"
+                className={`text-[11px] font-medium hover:underline flex items-center gap-1 ${
+                  isTrackingGps ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-cyan-700 dark:text-cyan-400'
+                }`}
               >
-                {isLocating ? <Loader2 className="w-3 h-3 animate-spin" /> : <LocateFixed className="w-3 h-3" />}
-                Use GPS
+                {isLocating ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <LocateFixed className={`w-3 h-3 ${isTrackingGps ? 'animate-pulse' : ''}`} />
+                )}
+                <span>{isLocating ? 'Locating...' : isTrackingGps ? 'Live GPS (Stop)' : 'Use GPS'}</span>
               </button>
             </label>
             <LocationAutocomplete

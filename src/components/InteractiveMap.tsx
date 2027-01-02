@@ -3,7 +3,20 @@ import maplibregl from 'maplibre-gl';
 import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../api';
 import { buildGoogleMapsDirectionsUrl, buildGoogleMapsLocationUrl } from '../utils/googleMaps';
-import { Layers, Activity, Navigation, ExternalLink, MapPin, Map as MapIcon, Maximize2, Minimize2, X } from 'lucide-react';
+import {
+  Layers,
+  Activity,
+  Navigation,
+  ExternalLink,
+  MapPin,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  X,
+  LocateFixed,
+  ChevronDown,
+  ChevronUp
+} from 'lucide-react';
 
 export interface PoiMarker {
   id: string;
@@ -57,7 +70,7 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// Certified permanent watermark-free basemaps
+// Certified permanent watermark-free vector & crisp basemaps (zero Android raster checkerboard tearing!)
 const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
   vector: {
     label: 'Dark',
@@ -89,27 +102,30 @@ const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
         }
       },
       layers: [
-        { id: 'esri-base-layer', type: 'raster', source: 'esri-base', minzoom: 0, maxzoom: 18 },
-        { id: 'esri-ref-layer', type: 'raster', source: 'esri-ref', minzoom: 0, maxzoom: 18 }
+        {
+          id: 'esri-base-layer',
+          type: 'raster',
+          source: 'esri-base',
+          minzoom: 0,
+          maxzoom: 18,
+          paint: { 'raster-fade-duration': 0 }
+        },
+        {
+          id: 'esri-ref-layer',
+          type: 'raster',
+          source: 'esri-ref',
+          minzoom: 0,
+          maxzoom: 18,
+          paint: { 'raster-fade-duration': 0 }
+        }
       ]
     }
   },
   osm: {
+    // OpenFreeMap Liberty renders full real OpenStreetMap India data as crisp vector tiles
+    // (eliminates Android WebGL raster tile splicing / checkerboard tearing during zoom & tilt)
     label: 'Streets',
-    style: {
-      version: 8,
-      sources: {
-        'osm-base': {
-          type: 'raster',
-          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-          tileSize: 256,
-          attribution: '&copy; OpenStreetMap contributors'
-        }
-      },
-      layers: [
-        { id: 'osm-base-layer', type: 'raster', source: 'osm-base', minzoom: 0, maxzoom: 19 }
-      ]
-    }
+    style: 'https://tiles.openfreemap.org/styles/liberty'
   }
 };
 
@@ -140,13 +156,20 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
   const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
   const endpointMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const lastBoundsKeyRef = useRef<string>('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLegendOpen, setIsLegendOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
+  );
 
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
 
   const showCorridorsRef = useRef<boolean>(showCorridors);
   showCorridorsRef.current = showCorridors;
+
+  const gpsLocationRef = useRef<{ lat: number; lon: number; accuracy?: number } | null>(gpsLocation);
+  gpsLocationRef.current = gpsLocation;
 
   const [internalSelectedRouteId, setInternalSelectedRouteId] = useState<string | null>(null);
   const effectiveSelectedRouteId =
@@ -174,7 +197,9 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     color: string;
     status: string;
   } | null>(null);
-  const [tiltAngle, setTiltAngle] = useState(48);
+  const [tiltAngle, setTiltAngle] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 12 : 28
+  );
 
   // Purge any stale legacy keys from localStorage to ensure permanent key-free operation
   useEffect(() => {
@@ -461,36 +486,93 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
         const makePin = (label: string, bg: string) => {
           const el = document.createElement('div');
-          el.className = 'w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-extrabold text-white border-2 border-white shadow-lg';
+          el.className = 'w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-extrabold text-white border-2 border-white shadow-xl pointer-events-none select-none';
           el.style.backgroundColor = bg;
+          el.style.zIndex = '25';
           el.textContent = label;
           return el;
         };
 
         endpointMarkersRef.current.push(
-          new maplibregl.Marker({ element: makePin('A', '#10B981') }).setLngLat([start[0], start[1]]).addTo(map),
-          new maplibregl.Marker({ element: makePin('B', '#EF4444') }).setLngLat([end[0], end[1]]).addTo(map)
+          new maplibregl.Marker({ element: makePin('A', '#10B981'), anchor: 'center' })
+            .setLngLat([start[0], start[1]])
+            .addTo(map),
+          new maplibregl.Marker({ element: makePin('B', '#EF4444'), anchor: 'center' })
+            .setLngLat([end[0], end[1]])
+            .addTo(map)
         );
       }
 
       if (fitBounds && !bounds.isEmpty()) {
-        const isNarrow = window.innerWidth < 640;
-        map.fitBounds(bounds, {
-          padding: isNarrow
-            ? { top: 120, bottom: 115, left: 45, right: 55 }
-            : { top: 110, bottom: 95, left: 75, right: 75 },
-          maxZoom: 14,
-          duration: 950
-        });
+        const boundsKey = `${primaryRoute?.coordinates?.[0]?.join(',')}|${primaryRoute?.coordinates?.[primaryRoute.coordinates.length - 1]?.join(',')}|${validRoutes.length}`;
+        if (boundsKey !== lastBoundsKeyRef.current) {
+          lastBoundsKeyRef.current = boundsKey;
+          const isNarrow = window.innerWidth < 640;
+          map.stop();
+          map.fitBounds(bounds, {
+            padding: isNarrow
+              ? { top: 105, bottom: 96, left: 40, right: 52 }
+              : { top: 100, bottom: 95, left: 75, right: 75 },
+            maxZoom: 14,
+            duration: 650,
+            essential: true
+          });
+        }
       }
     } catch {
-      // Style may still be finalizing; styledata/style.load retry will render it cleanly
+      // Style may still be finalizing; style.load / idle retry will render it cleanly
     }
   };
 
   const mapMountedRef = useRef<boolean>(false);
 
-  // Re-applies only the active searched routes (or background heat corridors when no route is active) across ANY style switch
+  // Helper to keep the user's live GPS dot attached even across style switches
+  const ensureGpsMarker = (map: maplibregl.Map) => {
+    const loc = gpsLocationRef.current;
+    if (!loc) {
+      if (gpsMarkerRef.current) {
+        gpsMarkerRef.current.remove();
+        gpsMarkerRef.current = null;
+      }
+      return;
+    }
+    const html = `<div style="font-size:11px;"><strong>Your Live GPS Location</strong><div style="font-size:10px;opacity:0.75;">${loc.lat.toFixed(5)}° N, ${loc.lon.toFixed(5)}° E${loc.accuracy ? ` (±${Math.round(loc.accuracy)} m)` : ''}</div></div>`;
+    if (gpsMarkerRef.current) {
+      gpsMarkerRef.current.setLngLat([loc.lon, loc.lat]);
+      const existingPopup = gpsMarkerRef.current.getPopup();
+      if (existingPopup) {
+        existingPopup.setHTML(html);
+      } else {
+        gpsMarkerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(html));
+      }
+      const el = gpsMarkerRef.current.getElement();
+      el.style.zIndex = '30';
+      if (!el.isConnected) {
+        gpsMarkerRef.current.addTo(map);
+      }
+    } else {
+      // Never put CSS transform animations directly on the marker root (MapLibre owns its transform)
+      const wrapper = document.createElement('div');
+      wrapper.className = 'relative flex items-center justify-center w-8 h-8 cursor-pointer';
+      wrapper.style.zIndex = '30';
+      const ring = document.createElement('span');
+      ring.className = 'absolute inline-flex w-full h-full rounded-full bg-blue-500/40 animate-ping';
+      const halo = document.createElement('span');
+      halo.className = 'absolute inline-flex w-6 h-6 rounded-full bg-blue-500/25';
+      const dot = document.createElement('span');
+      dot.className = 'relative inline-flex w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-md';
+      wrapper.appendChild(ring);
+      wrapper.appendChild(halo);
+      wrapper.appendChild(dot);
+
+      gpsMarkerRef.current = new maplibregl.Marker({ element: wrapper, anchor: 'center' })
+        .setLngLat([loc.lon, loc.lat])
+        .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(html))
+        .addTo(map);
+    }
+  };
+
+  // Re-applies active routes (or All-India corridors when empty) + GPS dot cleanly on style.load
   const applyStyleOverlays = (map: maplibregl.Map, fitBounds = false) => {
     if (!mapMountedRef.current) return;
     const hasActiveRoutes =
@@ -505,19 +587,18 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     } else {
       removeCorridorsOverlay(map);
     }
+    ensureGpsMarker(map);
   };
 
   const applyBasemapStyle = (map: maplibregl.Map, key: BasemapKey) => {
     activeBasemapRef.current = key;
     setActiveBasemap(key);
-    // diff: false ensures clean swap between Carto vector styles and inline OSM/ESRI raster styles
+    // diff: false ensures clean swap between Carto, OpenFreeMap, and Esri styles
     map.setStyle(BASEMAP_STYLES[key].style as any, { diff: false });
 
     const reapply = () => applyStyleOverlays(map, false);
-    // Listen to both style.load and styledata, plus short safety ticks for inline raster styles
     map.once('style.load', reapply);
-    window.setTimeout(reapply, 80);
-    window.setTimeout(reapply, 350);
+    map.once('idle', reapply);
   };
 
   // Initialize MapLibre GL centered on All of India
@@ -534,26 +615,34 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       style: BASEMAP_STYLES[initialKey].style,
       center: [78.9629, 21.8], // Center of India (Kashmir to Kanyakumari, Gujarat to Arunachal)
       zoom: isNarrow ? 3.8 : 4.5,
-      pitch: isNarrow ? 20 : 32,
+      pitch: isNarrow ? 12 : 28,
       bearing: 0,
-      maxPitch: 65,
-      minPitch: 0
+      maxPitch: 60,
+      minPitch: 0,
+      fadeDuration: 0,
+      renderWorldCopies: false,
+      maxTileCacheSize: 80,
+      antialias: true
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     mapRef.current = map;
 
-    // Permanent idempotent overlay guard whenever any style finishes updating
-    // (guarantees routes stay visible across Dark, Light, Canvas, and Streets modes!)
-    map.on('styledata', () => {
-      applyStyleOverlays(map, false);
+    // ResizeObserver guarantees crisp full-bleed canvas with zero blank/stretched edges
+    const ro = new ResizeObserver(() => {
+      if (mapMountedRef.current) {
+        map.resize();
+      }
     });
+    ro.observe(mapContainerRef.current);
 
+    // Re-apply overlays strictly on style.load / load (never spam styledata!)
     map.on('style.load', () => {
       applyStyleOverlays(map, false);
     });
 
     map.on('load', () => {
+      map.resize();
       applyStyleOverlays(map, activeRoutesRef.current.length > 0);
     });
 
@@ -641,12 +730,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       }
     });
 
-    // Error fallback to ESRI Canvas if vector fails
-    map.on('error', (e) => {
-      if (
-        (activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'light') &&
-        (e?.error?.message?.includes('style') || e?.error?.message?.includes('vector'))
-      ) {
+    // Error fallback to Carto Light vector / Esri Canvas only if a basemap style itself fails to load
+    map.on('error', (e: any) => {
+      const msg = String(e?.error?.message || '');
+      const isTileError = Boolean(e?.tile);
+      if (isTileError) return;
+      if (!msg.includes('style') && !msg.includes('Failed to fetch')) return;
+      if (activeBasemapRef.current === 'osm') {
+        console.warn('OpenFreeMap style unavailable, switching to Carto Light vector fallback');
+        applyBasemapStyle(map, 'light');
+      } else if (activeBasemapRef.current === 'vector' || activeBasemapRef.current === 'light') {
         console.warn('Switching to ESRI Canvas fallback due to style error:', e.error);
         applyBasemapStyle(map, 'esri');
       }
@@ -654,7 +747,14 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     return () => {
       mapMountedRef.current = false;
+      ro.disconnect();
       clearEndpointMarkers();
+      poiMarkersRef.current.forEach((m) => m.remove());
+      poiMarkersRef.current = [];
+      if (gpsMarkerRef.current) {
+        gpsMarkerRef.current.remove();
+        gpsMarkerRef.current = null;
+      }
       map.remove();
     };
   }, []);
@@ -678,6 +778,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     const hasValidRoutes = activeRoutes && activeRoutes.some(hasValidCoords);
     if (!hasValidRoutes) {
+      lastBoundsKeyRef.current = '';
       clearEndpointMarkers();
       clearRouteLayers(map);
       if (showCorridorsRef.current) {
@@ -690,11 +791,17 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
     removeCorridorsOverlay(map);
     renderRoutesOnMap(map, activeRoutes, { fitBounds: true, forceReplace: true });
-    const t = window.setTimeout(() => {
+    // Single safety check if a style transition was still finishing when routes arrived
+    const onIdle = () => {
+      if (!mapMountedRef.current) return;
       removeCorridorsOverlay(map);
       renderRoutesOnMap(map, activeRoutesRef.current, { fitBounds: false, forceReplace: false });
-    }, 300);
-    return () => window.clearTimeout(t);
+      ensureGpsMarker(map);
+    };
+    map.once('idle', onIdle);
+    return () => {
+      map.off('idle', onIdle);
+    };
   }, [activeRoutes, effectiveSelectedRouteId, showCorridors]);
 
   // Handle selectedLocation flyTo (supports custom zoom and safe popup label)
@@ -710,12 +817,20 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     }
     setPinnedCoords({ lat: selectedLocation.lat, lng: selectedLocation.lon });
 
-    map.flyTo({
-      center: [selectedLocation.lon, selectedLocation.lat],
-      zoom: selectedLocation.zoom ?? 12.5,
-      pitch: tiltAngle,
-      duration: 1200
-    });
+    // Prevent stale single-point zoom (<= 13) from fighting an active multi-point route fitBounds,
+    // while still allowing deep zooms (turn-by-turn steps at zoom 14, POIs at zoom 15)
+    const hasRoutes = activeRoutesRef.current && activeRoutesRef.current.some(hasValidCoords);
+    const targetZoom = selectedLocation.zoom ?? 12.5;
+    if (!hasRoutes || targetZoom >= 13.5) {
+      map.stop();
+      map.flyTo({
+        center: [selectedLocation.lon, selectedLocation.lat],
+        zoom: targetZoom,
+        pitch: tiltAngle,
+        duration: 900,
+        essential: true
+      });
+    }
 
     const popupHtml = selectedLocation.name
       ? `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(selectedLocation.name)}</strong><div style="font-size:10px;opacity:0.75;margin-top:2px;">${selectedLocation.lat.toFixed(4)}° N, ${selectedLocation.lon.toFixed(4)}° E</div></div>`
@@ -724,12 +839,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     if (markerRef.current) {
       markerRef.current.setLngLat([selectedLocation.lon, selectedLocation.lat]);
       if (popupHtml) {
-        markerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
+        const existingPopup = markerRef.current.getPopup();
+        if (existingPopup) existingPopup.setHTML(popupHtml);
+        else markerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
       }
+      markerRef.current.getElement().style.zIndex = '20';
     } else {
       const el = document.createElement('div');
       el.className = 'w-5 h-5 rounded-full bg-cyan-500 border-2 border-white shadow-[0_0_12px_#06b6d4] animate-pulse';
-      const marker = new maplibregl.Marker({ element: el })
+      el.style.zIndex = '20';
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
         .setLngLat([selectedLocation.lon, selectedLocation.lat]);
       if (popupHtml) {
         marker.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
@@ -748,7 +867,8 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     const bounds = new maplibregl.LngLatBounds();
     poiMarkers.forEach((p) => {
       const el = document.createElement('div');
-      el.className = 'w-4 h-4 rounded-full bg-amber-500 border-2 border-white shadow-md cursor-pointer transition-transform hover:scale-125';
+      el.className = 'w-4 h-4 rounded-full bg-amber-500 border-2 border-white shadow-md cursor-pointer';
+      el.style.zIndex = '15';
       el.title = p.name;
 
       const gmapsUrl = buildGoogleMapsLocationUrl(p.lat, p.lon);
@@ -761,7 +881,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         </div>
       `;
 
-      const m = new maplibregl.Marker({ element: el })
+      const m = new maplibregl.Marker({ element: el, anchor: 'center' })
         .setLngLat([p.lon, p.lat])
         .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html))
         .addTo(map);
@@ -769,42 +889,25 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       bounds.extend([p.lon, p.lat]);
     });
 
-    if (!bounds.isEmpty() && (!activeRoutesRef.current || activeRoutesRef.current.length === 0)) {
+    if (!bounds.isEmpty() && (!activeRoutesRef.current || !activeRoutesRef.current.some(hasValidCoords))) {
       const isNarrow = window.innerWidth < 640;
+      map.stop();
       map.fitBounds(bounds, {
         padding: isNarrow
-          ? { top: 120, bottom: 115, left: 40, right: 50 }
+          ? { top: 100, bottom: 96, left: 40, right: 50 }
           : { top: 95, bottom: 90, left: 65, right: 65 },
         maxZoom: 14,
-        duration: 900
+        duration: 800,
+        essential: true
       });
     }
   }, [poiMarkers]);
 
-  // Handle User GPS Location Pulsing Blue Dot
+  // Handle User GPS Location Pulsing Blue Dot (unified with style.load/idle recovery)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (!gpsLocation) {
-      if (gpsMarkerRef.current) {
-        gpsMarkerRef.current.remove();
-        gpsMarkerRef.current = null;
-      }
-      return;
-    }
-
-    const html = `<div style="font-size:11px;"><strong>Your GPS Location</strong><div style="font-size:10px;opacity:0.75;">${gpsLocation.lat.toFixed(5)}° N, ${gpsLocation.lon.toFixed(5)}° E${gpsLocation.accuracy ? ` (±${Math.round(gpsLocation.accuracy)} m)` : ''}</div></div>`;
-    if (gpsMarkerRef.current) {
-      gpsMarkerRef.current.setLngLat([gpsLocation.lon, gpsLocation.lat]);
-      gpsMarkerRef.current.setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html));
-    } else {
-      const el = document.createElement('div');
-      el.className = 'w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-[0_0_0_6px_rgba(37,99,235,0.28)]';
-      gpsMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([gpsLocation.lon, gpsLocation.lat])
-        .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html))
-        .addTo(map);
-    }
+    ensureGpsMarker(map);
   }, [gpsLocation]);
 
   // Sync fullscreen state with native browser Fullscreen API
@@ -842,15 +945,31 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const toggleTilt = () => {
     const map = mapRef.current;
     if (!map) return;
-    const nextTilt = tiltAngle === 48 ? 15 : tiltAngle === 15 ? 60 : 48;
+    const nextTilt = tiltAngle >= 45 ? 0 : tiltAngle >= 20 ? 48 : 28;
     setTiltAngle(nextTilt);
-    map.easeTo({ pitch: nextTilt, duration: 800 });
+    map.stop();
+    map.easeTo({ pitch: nextTilt, duration: 600, essential: true });
+  };
+
+  const recenterOnGps = () => {
+    const map = mapRef.current;
+    if (!map || !gpsLocation) return;
+    map.stop();
+    map.flyTo({
+      center: [gpsLocation.lon, gpsLocation.lat],
+      zoom: 15,
+      essential: true,
+      duration: 750
+    });
+    ensureGpsMarker(map);
   };
 
   const resetToAllIndia = () => {
     const map = mapRef.current;
     if (!map) return;
     const isNarrow = window.innerWidth < 640;
+    const targetPitch = isNarrow ? 12 : 28;
+    map.stop();
     map.fitBounds(
       [
         [68.1, 6.7], // Southwest India (Gujarat / Kerala / Kanyakumari)
@@ -858,13 +977,15 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       ],
       {
         padding: isNarrow
-          ? { top: 90, bottom: 95, left: 20, right: 32 }
+          ? { top: 82, bottom: 90, left: 18, right: 28 }
           : { top: 75, bottom: 75, left: 50, right: 55 },
-        duration: 950
+        pitch: targetPitch,
+        bearing: 0,
+        duration: 850,
+        essential: true
       }
     );
-    map.easeTo({ pitch: isNarrow ? 20 : 32, bearing: 0, duration: 800 });
-    setTiltAngle(isNarrow ? 20 : 32);
+    setTiltAngle(targetPitch);
   };
 
   const switchBasemap = (key: BasemapKey) => {
@@ -907,41 +1028,58 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       >
         <div ref={mapContainerRef} className="w-full h-full" />
 
-        {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
-        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-          <div className="pointer-events-auto space-y-1.5 sm:space-y-2 max-w-full sm:max-w-[340px]">
-            <div className="bg-navy-900/95 backdrop-blur-md p-2.5 sm:p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs space-y-1.5 sm:space-y-2">
-              <div className="flex items-center justify-between pb-1 sm:pb-1.5 border-b border-slate-200 dark:border-slate-700/50 gap-2">
-                <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 truncate">
-                  <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" /> Traffic Heat Map
+        {/* Top Floating Controls (Legend, Basemap, All India, Recenter GPS, Tilt & Fullscreen) - compact on mobile */}
+        <div className="pointer-events-none absolute top-2.5 sm:top-4 left-2.5 sm:left-4 right-12 sm:right-14 z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-2">
+          <div className="pointer-events-auto flex flex-col items-start gap-1.5 max-w-full sm:max-w-[340px]">
+            {/* Collapsible Traffic Legend (compact toggle pill on mobile, expanded by default on desktop) */}
+            <div className="bg-navy-900/95 backdrop-blur-md rounded-xl border border-slate-200/90 dark:border-slate-700/60 shadow-lg text-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsLegendOpen((prev) => !prev)}
+                className="w-full px-2.5 py-1.5 sm:px-3.5 sm:py-2 flex items-center justify-between gap-2 text-left hover:bg-navy-800/40 transition-colors"
+                aria-expanded={isLegendOpen}
+              >
+                <span className="font-semibold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[10px] sm:text-[11px] flex items-center gap-1.5 whitespace-nowrap">
+                  <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                  <span className="sm:hidden">Legend</span>
+                  <span className="hidden sm:inline">Traffic Heat Map</span>
                 </span>
-                <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap shrink-0">
-                  <span className="sm:hidden">3D</span>
-                  <span className="hidden sm:inline">3D Tilted View</span>
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[9px] sm:text-[10px] text-cyan-800 dark:text-cyan-300 font-mono px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 whitespace-nowrap">
+                    {tiltAngle === 0 ? '2D' : '3D'}
+                  </span>
+                  {isLegendOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                  )}
                 </span>
-              </div>
-              <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
-                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
+              </button>
+
+              {isLegendOpen && (
+                <div className="px-2.5 pb-2 pt-1 sm:px-3.5 sm:pb-3 sm:pt-1.5 border-t border-slate-200/80 dark:border-slate-700/50 grid grid-cols-2 gap-x-2.5 sm:gap-x-4 gap-y-1 sm:gap-y-1.5 text-[10px] sm:text-[11px]">
+                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#10B981] shrink-0"></span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">Low (&lt;30%)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                    <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F59E0B] shrink-0"></span>
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">Moderate</span>
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#F97316] shrink-0"></span>
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">Heavy (60-80%)</span>
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
-                  <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-[#EF4444] shrink-0"></span>
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">Severe (&gt;80%)</span>
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Quick Basemap Switcher */}
-            <div className="bg-navy-900/95 backdrop-blur-md p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex flex-wrap items-center gap-1 text-[10px]">
+            <div className="bg-navy-900/95 backdrop-blur-md p-0.5 sm:p-1 rounded-lg border border-slate-200/90 dark:border-slate-700/60 shadow inline-flex items-center gap-0.5 sm:gap-1 text-[10px]">
               {(['vector', 'light', 'esri', 'osm'] as const).map((key) => (
                 <button
                   key={key}
@@ -959,30 +1097,42 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             </div>
           </div>
 
-          {/* All India, Perspective Tilt & Fullscreen Controls */}
-          <div className="pointer-events-auto self-start sm:self-auto flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* All India, Recenter GPS, Perspective Tilt & Fullscreen Controls */}
+          <div className="pointer-events-auto self-start sm:self-auto flex flex-wrap items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={resetToAllIndia}
-              className="bg-navy-900/95 hover:bg-navy-800 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+              className="bg-navy-900/95 hover:bg-navy-800 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/40 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
               title="Zoom out to show All of India"
             >
               <MapIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>All India</span>
             </button>
+            {gpsLocation && (
+              <button
+                type="button"
+                onClick={recenterOnGps}
+                className="bg-blue-600 hover:bg-blue-500 text-white border border-blue-400 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+                title="Recenter on your live GPS location"
+                aria-label="Recenter on your live GPS location"
+              >
+                <LocateFixed className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="hidden sm:inline">My Location</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleTilt}
-              className="bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
-              title="Toggle 3D Perspective Tilt"
+              className="bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
+              title="Cycle 2D flat / 3D perspective tilt"
             >
               <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Tilt: {tiltAngle}°</span>
+              <span>{tiltAngle === 0 ? '2D Flat' : `Tilt: ${tiltAngle}°`}</span>
             </button>
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="bg-navy-900/95 hover:bg-navy-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+              className="bg-navy-900/95 hover:bg-navy-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[10px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
               title={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
               aria-label={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
             >

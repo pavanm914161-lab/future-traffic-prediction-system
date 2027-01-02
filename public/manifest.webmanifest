@@ -1,0 +1,32 @@
+{
+  "name": "Future Traffic AI — Prediction & India Navigation",
+  "short_name": "FutureTraffic",
+  "description": "AI-powered Future Traffic Prediction, 15-Day ML Forecast, and Real-World All-India Map & Route Navigation.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#060A12",
+  "theme_color": "#06B6D4",
+  "categories": ["navigation", "travel", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

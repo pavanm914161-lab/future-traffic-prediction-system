@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { InstallAppButton } from './InstallAppButton';
 import {
   LayoutDashboard,
   Radio,
@@ -115,8 +116,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
           })}
         </div>
 
-        {/* Bottom Appearance Switcher + Logout */}
+        {/* Bottom Install App + Appearance Switcher + Logout */}
         <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5">
+          <InstallAppButton />
           <div className="grid grid-cols-2 p-1 rounded-xl bg-navy-850 border border-slate-200 dark:border-slate-800 gap-1">
             <button
               type="button"
