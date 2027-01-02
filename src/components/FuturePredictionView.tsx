@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { db } from '../firebase';
 import { collection, addDoc } from 'firebase/firestore';
 import { apiFetch } from '../api';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps';
+import { LocationAutocomplete, SelectedGeoPoint } from './LocationAutocomplete';
 import {
   TrendingUp,
   Search,
@@ -32,17 +33,34 @@ import {
 
 interface FuturePredictionViewProps {
   onPredictionComplete: (routes: any[], queryInfo: any, selectedRouteId?: string) => void;
+  initialStart?: string;
+  initialDest?: string;
 }
 
 export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
-  onPredictionComplete
+  onPredictionComplete,
+  initialStart,
+  initialDest
 }) => {
   const { user } = useAuth();
   const { isDark } = useTheme();
 
   // Inputs
-  const [startLocation, setStartLocation] = useState('Bengaluru');
-  const [destination, setDestination] = useState('Chikkaballapur');
+  const [startLocation, setStartLocation] = useState(initialStart || 'Bengaluru');
+  const [destination, setDestination] = useState(initialDest || 'Chikkaballapur');
+  const [startCoords, setStartCoords] = useState<SelectedGeoPoint | null>(null);
+  const [destCoords, setDestCoords] = useState<SelectedGeoPoint | null>(null);
+
+  useEffect(() => {
+    if (initialStart) {
+      setStartLocation(initialStart);
+      setStartCoords(null);
+    }
+    if (initialDest) {
+      setDestination(initialDest);
+      setDestCoords(null);
+    }
+  }, [initialStart, initialDest]);
 
   // Default future date (tomorrow)
   const tomorrow = new Date();
@@ -58,27 +76,37 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [predictionResult, setPredictionResult] = useState<any>(null);
   const [predictionError, setPredictionError] = useState<string | null>(null);
+  const [ambiguousInfo, setAmbiguousInfo] = useState<{ field: 'start' | 'destination'; candidates: SelectedGeoPoint[] } | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
-  // Quick preset shortcuts (Indian National Highways & Global)
+  // Quick preset shortcuts (All-India Highways & Pilgrimage Hubs)
   const presets = [
     { start: 'Bengaluru', dest: 'Chikkaballapur' },
+    { start: 'Bengaluru', dest: 'Sabarimala, Kerala' },
     { start: 'Hebbal, Bengaluru', dest: 'Kempegowda Airport (KIA)' },
-    { start: 'Bengaluru', dest: 'Mysuru' },
     { start: 'Mumbai', dest: 'Pune' },
-    { start: 'Delhi', dest: 'Gurugram' }
+    { start: 'Delhi', dest: 'Jaipur' }
   ];
 
-  const handlePredict = async (e?: React.FormEvent) => {
+  const handlePredict = async (
+    e?: React.FormEvent,
+    override?: { start?: string; dest?: string; sCoords?: SelectedGeoPoint | null; dCoords?: SelectedGeoPoint | null }
+  ) => {
     if (e) e.preventDefault();
-    if (!startLocation.trim() || !destination.trim()) {
+    const sText = (override?.start ?? startLocation).trim();
+    const dText = (override?.dest ?? destination).trim();
+    const sPt = override && 'sCoords' in override ? override.sCoords : startCoords;
+    const dPt = override && 'dCoords' in override ? override.dCoords : destCoords;
+
+    if (!sText || !dText) {
       setPredictionError('Please enter both a starting location and a destination.');
       return;
     }
 
     setIsLoading(true);
     setPredictionError(null);
+    setAmbiguousInfo(null);
     setSaveStatus(null);
 
     try {
@@ -86,8 +114,14 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          start_location: startLocation.trim(),
-          destination: destination.trim(),
+          start_location: sText,
+          destination: dText,
+          start_coords: sPt
+            ? { lat: sPt.lat, lon: sPt.lon, name: sPt.name, short_name: sPt.short_name, district: sPt.district, state: sPt.state, road: sPt.road }
+            : null,
+          destination_coords: dPt
+            ? { lat: dPt.lat, lon: dPt.lon, name: dPt.name, short_name: dPt.short_name, district: dPt.district, state: dPt.state, road: dPt.road }
+            : null,
           prediction_date: predictionDate,
           prediction_time: predictionTime,
           weather_condition: weatherCondition,
@@ -96,8 +130,18 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
       });
 
       if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`Prediction server returned HTTP ${res.status}${text ? `: ${text.slice(0, 120)}` : ''}`);
+        let serverError = '';
+        let errBody: any = null;
+        try {
+          errBody = await res.json();
+          serverError = errBody?.error || '';
+        } catch {
+          serverError = await res.text().catch(() => '');
+        }
+        if (res.status === 409 && errBody?.ambiguous) {
+          setAmbiguousInfo({ field: errBody.field, candidates: errBody.candidates || [] });
+        }
+        throw new Error(serverError || `Prediction server returned HTTP ${res.status}`);
       }
 
       const data = await res.json();
@@ -172,7 +216,7 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Search & Prediction Form Card */}
-      <div className="ui-card border-cyan-500/25 dark:border-cyan-500/30 rounded-2xl p-4 sm:p-6 relative overflow-hidden">
+      <div className="ui-card border-cyan-500/25 dark:border-cyan-500/30 rounded-2xl p-4 sm:p-6 relative">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
           <div>
             <div className="inline-flex items-center gap-2 text-cyan-700 dark:text-cyan-400 font-mono text-[10px] sm:text-xs font-semibold uppercase tracking-wider mb-1">
@@ -182,7 +226,7 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
               Future Traffic Prediction &amp; Route Optimization
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-              Enter origin, destination, date, time, and weather. The trained XGBoost &amp; Random Forest pipeline evaluates historical commute profiles, diurnal volume spikes, and weather degradation.
+              Search any city, town, district, shrine, or highway landmark anywhere in India. Pick from live suggestions for exact pin routing and 15-day ML forecasting.
             </p>
           </div>
 
@@ -196,6 +240,8 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
                 onClick={() => {
                   setStartLocation(p.start);
                   setDestination(p.dest);
+                  setStartCoords(null);
+                  setDestCoords(null);
                   setPredictionError(null);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-navy-850 border border-slate-200 dark:border-slate-700 hover:border-cyan-500/60 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:text-cyan-700 dark:hover:text-cyan-300 transition-all"
@@ -212,13 +258,12 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Starting Location
             </label>
-            <input
-              type="text"
+            <LocationAutocomplete
               required
               value={startLocation}
-              onChange={(e) => setStartLocation(e.target.value)}
-              placeholder="e.g. Bengaluru"
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+              onChange={setStartLocation}
+              onSelectLocation={setStartCoords}
+              placeholder="Any place in India (e.g. Bengaluru)"
             />
           </div>
 
@@ -226,13 +271,12 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" /> Destination
             </label>
-            <input
-              type="text"
+            <LocationAutocomplete
               required
               value={destination}
-              onChange={(e) => setDestination(e.target.value)}
-              placeholder="e.g. Chikkaballapur"
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+              onChange={setDestination}
+              onSelectLocation={setDestCoords}
+              placeholder="Any place in India (e.g. Sabarimala, Kerala)"
             />
           </div>
 
@@ -306,11 +350,38 @@ export const FuturePredictionView: React.FC<FuturePredictionViewProps> = ({
           </div>
         </form>
 
-        {/* Visible Error Banner */}
+        {/* Visible Error Banner & Ambiguous Location Picker */}
         {predictionError && (
-          <div className="mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 shrink-0 mt-0.5" />
-            <span>{predictionError}</span>
+          <div className="mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300 text-xs space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 shrink-0 mt-0.5" />
+              <span>{predictionError}</span>
+            </div>
+            {ambiguousInfo && ambiguousInfo.candidates.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {ambiguousInfo.candidates.map((cand, idx) => (
+                  <button
+                    key={`${cand.lat}-${cand.lon}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      const label = [cand.short_name, cand.district, cand.state].filter(Boolean).join(', ');
+                      if (ambiguousInfo.field === 'start') {
+                        setStartLocation(label);
+                        setStartCoords(cand);
+                        handlePredict(undefined, { start: label, sCoords: cand });
+                      } else {
+                        setDestination(label);
+                        setDestCoords(cand);
+                        handlePredict(undefined, { dest: label, dCoords: cand });
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-red-300 dark:border-red-500/50 text-slate-800 dark:text-slate-100 hover:border-cyan-500 text-[11px] font-semibold"
+                  >
+                    {cand.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

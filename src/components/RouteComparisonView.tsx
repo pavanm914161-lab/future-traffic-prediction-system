@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../api';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps';
+import { LocationAutocomplete, SelectedGeoPoint } from './LocationAutocomplete';
 import { GitCompare, CheckCircle2, AlertTriangle, Zap, Navigation, ExternalLink } from 'lucide-react';
 
 interface RouteComparisonViewProps {
@@ -14,6 +15,8 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
 }) => {
   const [start, setStart] = useState('Bengaluru, Karnataka');
   const [dest, setDest] = useState('Chikkaballapur, Karnataka');
+  const [startCoords, setStartCoords] = useState<SelectedGeoPoint | null>(null);
+  const [destCoords, setDestCoords] = useState<SelectedGeoPoint | null>(null);
   const [routes, setRoutes] = useState<any[]>(initialRoutes.length > 0 ? initialRoutes : [
     {
       route_id: 'route_1',
@@ -75,11 +78,32 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
         body: JSON.stringify({
           start_location: start.trim(),
           destination: dest.trim(),
+          start_coords: startCoords
+            ? { lat: startCoords.lat, lon: startCoords.lon, name: startCoords.name, state: startCoords.state, road: startCoords.road }
+            : null,
+          destination_coords: destCoords
+            ? { lat: destCoords.lat, lon: destCoords.lon, name: destCoords.name, state: destCoords.state, road: destCoords.road }
+            : null,
           prediction_date: new Date().toISOString().split('T')[0],
           prediction_time: '08:30'
         })
       });
-      if (!res.ok) throw new Error(`Route service returned HTTP ${res.status}`);
+      if (!res.ok) {
+        let serverError = '';
+        let errBody: any = null;
+        try {
+          errBody = await res.json();
+          serverError = errBody?.error || '';
+        } catch {
+          serverError = '';
+        }
+        if (res.status === 409 && errBody?.ambiguous && Array.isArray(errBody.candidates)) {
+          throw new Error(
+            `${serverError || 'Multiple places match your input.'} Please pick the exact place from the search dropdown (${errBody.candidates.slice(0, 3).map((c: any) => c.name).join(' | ')}).`
+          );
+        }
+        throw new Error(serverError || `Route service returned HTTP ${res.status}`);
+      }
       const data = await res.json();
       const fetched = data.routes || [];
       setRoutes(fetched);
@@ -109,27 +133,27 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
             Alternative Route Comparison &amp; Congestion Analysis
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Compare travel times, expected delays, and congestion severity across available paths between your origin and destination.
+            Compare real travel times, expected delays, and congestion severity across any city, town, village, or landmark in India.
           </p>
         </div>
 
         <form onSubmit={handleSearchRoutes} className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Start Location</label>
-            <input
-              type="text"
+            <LocationAutocomplete
               value={start}
-              onChange={(e) => setStart(e.target.value)}
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
+              onChange={setStart}
+              onSelectLocation={setStartCoords}
+              placeholder="Any city/place in India (e.g. Bengaluru)"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Destination</label>
-            <input
-              type="text"
+            <LocationAutocomplete
               value={dest}
-              onChange={(e) => setDest(e.target.value)}
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
+              onChange={setDest}
+              onSelectLocation={setDestCoords}
+              placeholder="Any city/place in India (e.g. Sabarimala, Kerala)"
             />
           </div>
           <div className="flex items-end">
@@ -144,8 +168,8 @@ export const RouteComparisonView: React.FC<RouteComparisonViewProps> = ({
         </form>
 
         {errorMsg && (
-          <div className="mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
+          <div className="mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}

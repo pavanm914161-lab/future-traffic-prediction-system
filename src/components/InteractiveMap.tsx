@@ -3,7 +3,19 @@ import maplibregl from 'maplibre-gl';
 import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../api';
 import { buildGoogleMapsDirectionsUrl, buildGoogleMapsLocationUrl } from '../utils/googleMaps';
-import { Layers, Activity, Navigation, ExternalLink, MapPin } from 'lucide-react';
+import { Layers, Activity, Navigation, ExternalLink, MapPin, Map as MapIcon, Maximize2, Minimize2, X } from 'lucide-react';
+
+export interface PoiMarker {
+  id: string;
+  name: string;
+  category: string;
+  address: string;
+  district?: string;
+  state?: string;
+  lat: number;
+  lon: number;
+  distance_km?: number | null;
+}
 
 interface RouteData {
   route_id: string;
@@ -18,19 +30,32 @@ interface RouteData {
   is_recommended?: boolean;
 }
 
+type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
+
 interface InteractiveMapProps {
   onLocationSelect?: (info: any) => void;
   activeRoutes?: RouteData[];
-  selectedLocation?: { lat: number; lon: number; name?: string } | null;
+  selectedLocation?: { lat: number; lon: number; name?: string; zoom?: number } | null;
   heightClass?: string;
   originLabel?: string;
   destinationLabel?: string;
   selectedRouteId?: string | null;
   onSelectRoute?: (routeId: string) => void;
   showCorridors?: boolean;
+  poiMarkers?: PoiMarker[];
+  gpsLocation?: { lat: number; lon: number; accuracy?: number } | null;
+  defaultBasemap?: BasemapKey;
+  onClearRoutes?: () => void;
 }
 
-type BasemapKey = 'vector' | 'light' | 'esri' | 'osm';
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 // Certified permanent watermark-free basemaps
 const BASEMAP_STYLES: Record<BasemapKey, { label: string; style: any }> = {
@@ -101,13 +126,21 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   destinationLabel,
   selectedRouteId,
   onSelectRoute,
-  showCorridors = true
+  showCorridors = true,
+  poiMarkers = [],
+  gpsLocation = null,
+  defaultBasemap,
+  onClearRoutes
 }) => {
   const { isDark } = useTheme();
+  const mapWrapperRef = useRef<HTMLDivElement>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
   const endpointMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const activeRoutesRef = useRef<RouteData[]>(activeRoutes);
   activeRoutesRef.current = activeRoutes;
@@ -125,7 +158,7 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   const selectedRouteIdRef = useRef<string | null>(effectiveSelectedRouteId);
   selectedRouteIdRef.current = effectiveSelectedRouteId;
 
-  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => (isDark ? 'vector' : 'light'));
+  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>(() => defaultBasemap ?? (isDark ? 'vector' : 'light'));
   const activeBasemapRef = useRef<BasemapKey>(activeBasemap);
   activeBasemapRef.current = activeBasemap;
 
@@ -190,54 +223,90 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
         features: [
           {
             type: 'Feature',
-            properties: { color: '#EF4444', name: 'NH 44 Bengaluru-Chikkaballapur Corridor', congestion: '84% Severe Peak' },
+            properties: { color: '#EF4444', name: 'NH 44 North-South Corridor (Srinagar – Delhi – Hyderabad – Bengaluru – Kanyakumari)', congestion: 'Major Trunk' },
             geometry: {
               type: 'LineString',
               coordinates: [
-                [77.5946, 12.9716],
-                [77.5970, 13.0358],
-                [77.5963, 13.1007],
-                [77.7066, 13.1986],
-                [77.7128, 13.2483],
-                [77.7275, 13.4325]
+                [74.7973, 34.0837], // Srinagar
+                [74.8570, 32.7266], // Jammu
+                [75.8573, 30.9010], // Ludhiana
+                [77.2090, 28.6139], // New Delhi
+                [78.0081, 27.1767], // Agra
+                [78.5799, 25.4484], // Jhansi
+                [79.0882, 21.1458], // Nagpur
+                [78.4867, 17.3850], // Hyderabad
+                [77.5946, 12.9716], // Bengaluru
+                [78.1460, 11.6643], // Salem
+                [78.1198, 9.9252],  // Madurai
+                [77.5385, 8.0883]   // Kanyakumari
               ]
             }
           },
           {
             type: 'Feature',
-            properties: { color: '#F97316', name: 'Outer Ring Road (ORR) Silk Board - Bellandur', congestion: '88% Heavy' },
+            properties: { color: '#F97316', name: 'NH 48 Western Golden Quadrilateral (Delhi – Jaipur – Ahmedabad – Mumbai – Pune – Bengaluru – Chennai)', congestion: 'Heavy Freight' },
             geometry: {
               type: 'LineString',
               coordinates: [
-                [77.6238, 12.9177],
-                [77.6446, 12.9121],
-                [77.6784, 12.9304],
-                [77.6974, 12.9591]
+                [77.2090, 28.6139], // Delhi
+                [75.7873, 26.9124], // Jaipur
+                [73.7125, 24.5854], // Udaipur
+                [72.5714, 23.0225], // Ahmedabad
+                [72.8311, 21.1702], // Surat
+                [72.8777, 19.0760], // Mumbai
+                [73.8567, 18.5204], // Pune
+                [74.4977, 15.8497], // Belagavi
+                [75.1240, 15.3647], // Hubballi
+                [77.5946, 12.9716], // Bengaluru
+                [79.1325, 12.9165], // Vellore
+                [80.2707, 13.0827]  // Chennai
               ]
             }
           },
           {
             type: 'Feature',
-            properties: { color: '#10B981', name: 'Bengaluru-Mysuru 10-Lane Expressway (NH 275)', congestion: '22% Free Flow' },
+            properties: { color: '#F59E0B', name: 'NH 16 East Coast Corridor (Kolkata – Bhubaneswar – Visakhapatnam – Vijayawada – Chennai)', congestion: 'Moderate Flow' },
             geometry: {
               type: 'LineString',
               coordinates: [
-                [77.5946, 12.9716],
-                [77.2799, 12.7209],
-                [76.8958, 12.5244],
-                [76.6394, 12.2958]
+                [88.3639, 22.5726], // Kolkata
+                [85.8245, 20.2961], // Bhubaneswar
+                [83.2185, 17.6868], // Visakhapatnam
+                [80.6480, 16.5062], // Vijayawada
+                [79.9865, 14.4426], // Nellore
+                [80.2707, 13.0827]  // Chennai
               ]
             }
           },
           {
             type: 'Feature',
-            properties: { color: '#F59E0B', name: 'Hosur Road Elevated Tollway (NH 44)', congestion: '45% Moderate' },
+            properties: { color: '#10B981', name: 'NH 27 / NH 19 East-West Corridor (Ahmedabad – Lucknow – Patna – Kolkata – Guwahati)', congestion: 'Steady Flow' },
             geometry: {
               type: 'LineString',
               coordinates: [
-                [77.6238, 12.9177],
-                [77.6602, 12.8452],
-                [77.8253, 12.7409]
+                [72.5714, 23.0225], // Ahmedabad
+                [75.8577, 22.7196], // Indore
+                [77.4126, 23.2599], // Bhopal
+                [80.9462, 26.8467], // Lucknow
+                [85.1376, 25.5941], // Patna
+                [88.3953, 26.7271], // Siliguri
+                [91.7362, 26.1445]  // Guwahati
+              ]
+            }
+          },
+          {
+            type: 'Feature',
+            properties: { color: '#10B981', name: 'Southern Peninsular & Kerala Corridor (Mumbai – Goa – Mangaluru – Kochi – Sabarimala – Trivandrum)', congestion: 'Coastal & Hill' },
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [72.8777, 19.0760], // Mumbai
+                [73.8278, 15.4909], // Panaji
+                [74.8560, 12.9141], // Mangaluru
+                [75.7804, 11.2588], // Kozhikode
+                [76.2673, 9.9312],  // Kochi
+                [77.0804, 9.4366],  // Sabarimala
+                [76.9366, 8.5241]   // Thiruvananthapuram
               ]
             }
           }
@@ -405,7 +474,14 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
       }
 
       if (fitBounds && !bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: 70, maxZoom: 14, duration: 1000 });
+        const isNarrow = window.innerWidth < 640;
+        map.fitBounds(bounds, {
+          padding: isNarrow
+            ? { top: 120, bottom: 115, left: 45, right: 55 }
+            : { top: 110, bottom: 95, left: 75, right: 75 },
+          maxZoom: 14,
+          duration: 950
+        });
       }
     } catch {
       // Style may still be finalizing; styledata/style.load retry will render it cleanly
@@ -444,21 +520,22 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     window.setTimeout(reapply, 350);
   };
 
-  // Initialize MapLibre GL
+  // Initialize MapLibre GL centered on All of India
   useEffect(() => {
     if (!mapContainerRef.current) return;
     mapMountedRef.current = true;
 
-    const initialKey: BasemapKey = isDark ? 'vector' : 'light';
+    const initialKey: BasemapKey = defaultBasemap ?? (isDark ? 'vector' : 'light');
     activeBasemapRef.current = initialKey;
+    const isNarrow = window.innerWidth < 640;
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       style: BASEMAP_STYLES[initialKey].style,
-      center: [77.5946, 12.9716], // Bengaluru, Karnataka, India default
-      zoom: 11.0,
-      pitch: 48,
-      bearing: -10,
+      center: [78.9629, 21.8], // Center of India (Kashmir to Kanyakumari, Gujarat to Arunachal)
+      zoom: isNarrow ? 3.8 : 4.5,
+      pitch: isNarrow ? 20 : 32,
+      bearing: 0,
       maxPitch: 65,
       minPitch: 0
     });
@@ -519,8 +596,16 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
 
         const estVehicles = Math.round(congestionPct * 42 + 250);
         const density = Math.round(estVehicles / Math.max(speed, 12));
-        const locName = lat >= 8 && lat <= 37 && lng >= 68 && lng <= 98 ? 'India Highway Network' : 'Metropolitan Sector';
-        const road = latVariance > 0 ? 'National / Express Corridor' : 'Metropolitan Arterial Road';
+        let locName = 'Global Highway Sector';
+        if (lat >= 6.5 && lat <= 37.5 && lng >= 68.0 && lng <= 97.5) {
+          if (lng >= 88.5) locName = 'North-East & East India';
+          else if (lat >= 25.0) locName = 'North India';
+          else if (lat <= 15.5) locName = 'South India';
+          else if (lng <= 75.5) locName = 'West India';
+          else if (lng >= 82.0) locName = 'East India';
+          else locName = 'Central India';
+        }
+        const road = latVariance > 0 ? 'National / Express Corridor' : 'Regional Highway Network';
 
         setHoverInfo({
           locationName: locName,
@@ -612,29 +697,147 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     return () => window.clearTimeout(t);
   }, [activeRoutes, effectiveSelectedRouteId, showCorridors]);
 
-  // Handle selectedLocation flyTo
+  // Handle selectedLocation flyTo (supports custom zoom and safe popup label)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedLocation) return;
+    if (!map) return;
+    if (!selectedLocation) {
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      return;
+    }
     setPinnedCoords({ lat: selectedLocation.lat, lng: selectedLocation.lon });
 
     map.flyTo({
       center: [selectedLocation.lon, selectedLocation.lat],
-      zoom: 13,
+      zoom: selectedLocation.zoom ?? 12.5,
       pitch: tiltAngle,
-      duration: 1500
+      duration: 1200
     });
+
+    const popupHtml = selectedLocation.name
+      ? `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(selectedLocation.name)}</strong><div style="font-size:10px;opacity:0.75;margin-top:2px;">${selectedLocation.lat.toFixed(4)}° N, ${selectedLocation.lon.toFixed(4)}° E</div></div>`
+      : '';
 
     if (markerRef.current) {
       markerRef.current.setLngLat([selectedLocation.lon, selectedLocation.lat]);
+      if (popupHtml) {
+        markerRef.current.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
+      }
     } else {
       const el = document.createElement('div');
-      el.className = 'w-5 h-5 rounded-full bg-cyan-400 border-2 border-white shadow-[0_0_12px_#38bdf8] animate-pulse';
-      markerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([selectedLocation.lon, selectedLocation.lat])
-        .addTo(map);
+      el.className = 'w-5 h-5 rounded-full bg-cyan-500 border-2 border-white shadow-[0_0_12px_#06b6d4] animate-pulse';
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([selectedLocation.lon, selectedLocation.lat]);
+      if (popupHtml) {
+        marker.setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml));
+      }
+      markerRef.current = marker.addTo(map);
     }
   }, [selectedLocation]);
+
+  // Handle Public Places / POI Markers
+  useEffect(() => {
+    const map = mapRef.current;
+    poiMarkersRef.current.forEach((m) => m.remove());
+    poiMarkersRef.current = [];
+    if (!map || !Array.isArray(poiMarkers) || poiMarkers.length === 0) return;
+
+    const bounds = new maplibregl.LngLatBounds();
+    poiMarkers.forEach((p) => {
+      const el = document.createElement('div');
+      el.className = 'w-4 h-4 rounded-full bg-amber-500 border-2 border-white shadow-md cursor-pointer transition-transform hover:scale-125';
+      el.title = p.name;
+
+      const gmapsUrl = buildGoogleMapsLocationUrl(p.lat, p.lon);
+      const html = `
+        <div style="font-size:12px;max-width:240px;line-height:1.35;">
+          <div style="font-weight:700;margin-bottom:2px;">${escapeHtml(p.name)}</div>
+          <div style="font-size:10px;text-transform:uppercase;color:#0284c7;font-weight:600;margin-bottom:3px;">${escapeHtml(p.category.replace(/_/g, ' '))}${p.distance_km != null ? ` • ${p.distance_km} km` : ''}</div>
+          <div style="font-size:10px;opacity:0.8;">${escapeHtml(p.address)}</div>
+          <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:5px;font-size:10px;font-weight:700;color:#059669;text-decoration:none;">Open in Google Maps ↗</a>
+        </div>
+      `;
+
+      const m = new maplibregl.Marker({ element: el })
+        .setLngLat([p.lon, p.lat])
+        .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html))
+        .addTo(map);
+      poiMarkersRef.current.push(m);
+      bounds.extend([p.lon, p.lat]);
+    });
+
+    if (!bounds.isEmpty() && (!activeRoutesRef.current || activeRoutesRef.current.length === 0)) {
+      const isNarrow = window.innerWidth < 640;
+      map.fitBounds(bounds, {
+        padding: isNarrow
+          ? { top: 120, bottom: 115, left: 40, right: 50 }
+          : { top: 95, bottom: 90, left: 65, right: 65 },
+        maxZoom: 14,
+        duration: 900
+      });
+    }
+  }, [poiMarkers]);
+
+  // Handle User GPS Location Pulsing Blue Dot
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!gpsLocation) {
+      if (gpsMarkerRef.current) {
+        gpsMarkerRef.current.remove();
+        gpsMarkerRef.current = null;
+      }
+      return;
+    }
+
+    const html = `<div style="font-size:11px;"><strong>Your GPS Location</strong><div style="font-size:10px;opacity:0.75;">${gpsLocation.lat.toFixed(5)}° N, ${gpsLocation.lon.toFixed(5)}° E${gpsLocation.accuracy ? ` (±${Math.round(gpsLocation.accuracy)} m)` : ''}</div></div>`;
+    if (gpsMarkerRef.current) {
+      gpsMarkerRef.current.setLngLat([gpsLocation.lon, gpsLocation.lat]);
+      gpsMarkerRef.current.setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html));
+    } else {
+      const el = document.createElement('div');
+      el.className = 'w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-[0_0_0_6px_rgba(37,99,235,0.28)]';
+      gpsMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([gpsLocation.lon, gpsLocation.lat])
+        .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(html))
+        .addTo(map);
+    }
+  }, [gpsLocation]);
+
+  // Sync fullscreen state with native browser Fullscreen API
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      window.setTimeout(() => mapRef.current?.resize(), 120);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const el = mapWrapperRef.current;
+    if (!el) return;
+    try {
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        await el.requestFullscreen();
+        return;
+      }
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+        return;
+      }
+    } catch {
+      // Fallback for mobile Safari / embedded webviews
+    }
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      window.setTimeout(() => mapRef.current?.resize(), 120);
+      return next;
+    });
+  };
 
   const toggleTilt = () => {
     const map = mapRef.current;
@@ -642,6 +845,26 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
     const nextTilt = tiltAngle === 48 ? 15 : tiltAngle === 15 ? 60 : 48;
     setTiltAngle(nextTilt);
     map.easeTo({ pitch: nextTilt, duration: 800 });
+  };
+
+  const resetToAllIndia = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const isNarrow = window.innerWidth < 640;
+    map.fitBounds(
+      [
+        [68.1, 6.7], // Southwest India (Gujarat / Kerala / Kanyakumari)
+        [97.4, 35.8] // Northeast / North India (Ladakh / Arunachal Pradesh)
+      ],
+      {
+        padding: isNarrow
+          ? { top: 90, bottom: 95, left: 20, right: 32 }
+          : { top: 75, bottom: 75, left: 50, right: 55 },
+        duration: 950
+      }
+    );
+    map.easeTo({ pitch: isNarrow ? 20 : 32, bearing: 0, duration: 800 });
+    setTiltAngle(isNarrow ? 20 : 32);
   };
 
   const switchBasemap = (key: BasemapKey) => {
@@ -674,7 +897,14 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
   return (
     <div className="space-y-3">
       {/* Interactive 3D Map Card */}
-      <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 dark:border-cyan-500/25 shadow-elevated bg-navy-900`}>
+      <div
+        ref={mapWrapperRef}
+        className={`relative w-full ${
+          isFullscreen
+            ? 'fixed inset-0 z-[100] h-screen w-screen rounded-none border-0'
+            : `${heightClass} rounded-2xl border border-slate-200 dark:border-cyan-500/25 shadow-elevated`
+        } overflow-hidden bg-navy-900`}
+      >
         <div ref={mapContainerRef} className="w-full h-full" />
 
         {/* Top Floating Controls (Legend, Basemap & Tilt) - non-overlapping on mobile */}
@@ -729,16 +959,36 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
             </div>
           </div>
 
-          {/* Perspective Tilt Control */}
-          <button
-            type="button"
-            onClick={toggleTilt}
-            className="pointer-events-auto self-start sm:self-auto bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
-            title="Toggle 3D Perspective Tilt"
-          >
-            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span>Tilt: {tiltAngle}°</span>
-          </button>
+          {/* All India, Perspective Tilt & Fullscreen Controls */}
+          <div className="pointer-events-auto self-start sm:self-auto flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={resetToAllIndia}
+              className="bg-navy-900/95 hover:bg-navy-800 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+              title="Zoom out to show All of India"
+            >
+              <MapIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>All India</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTilt}
+              className="bg-navy-900/95 hover:bg-navy-800 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-500/40 px-2.5 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all hover:shadow-glow-cyan whitespace-nowrap shrink-0"
+              title="Toggle 3D Perspective Tilt"
+            >
+              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Tilt: {tiltAngle}°</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="bg-navy-900/95 hover:bg-navy-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 px-2 py-1.5 sm:p-2.5 rounded-xl shadow-lg flex items-center gap-1 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+              title={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
+              aria-label={isFullscreen ? 'Exit Fullscreen Map' : 'Fullscreen Map'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+            </button>
+          </div>
         </div>
 
         {/* Bottom Floating Cursor Coordinate & Live Traffic HUD */}
@@ -841,6 +1091,17 @@ export const InteractiveMap: React.FC<InteractiveMapProps> = ({
                 <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
                 <span>View Directions</span>
               </a>
+              {onClearRoutes && (
+                <button
+                  type="button"
+                  onClick={onClearRoutes}
+                  className="justify-center bg-navy-900 hover:bg-red-50 dark:hover:bg-red-950/40 border border-slate-300 dark:border-slate-700 hover:border-red-400 text-slate-700 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 font-semibold px-3 py-2.5 rounded-xl text-xs transition-all flex items-center gap-1 whitespace-nowrap"
+                  title="Clear active route"
+                >
+                  <X className="w-3.5 h-3.5 shrink-0" />
+                  <span>Clear</span>
+                </button>
+              )}
             </div>
           </div>
 

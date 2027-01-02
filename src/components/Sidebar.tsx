@@ -14,7 +14,8 @@ import {
   ChevronRight,
   X,
   Sun,
-  Moon
+  Moon,
+  Map as MapIcon
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -30,6 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
 
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'india_navigator', label: 'India Map & Navigation', icon: MapIcon, highlight: true },
     { id: 'current_traffic', label: 'Current Traffic', icon: Radio },
     { id: 'future_prediction', label: 'Future Traffic Prediction', icon: TrendingUp, highlight: true },
     { id: 'route_comparison', label: 'Route Comparison', icon: GitCompare },

@@ -27,22 +27,14 @@ try {
   console.warn('Metadata load note:', e);
 }
 
-// Import Comprehensive Indian & World Geo Engine
+// Import Comprehensive All-India & World Geo Engine
 import {
-  geocodeLocation,
-  reverseGeocodeLocation,
-  haversineDistance,
-  fetchLiveRoutes,
-  generateCurvedWaypoints
+  geocodeLocationAsync,
+  reverseGeocodeLocationAsync,
+  searchIndiaLocations,
+  searchIndiaPlaces,
+  fetchLiveRoutes
 } from './geo_database.js';
-
-function geocode(query) {
-  return geocodeLocation(query);
-}
-
-function reverseGeocode(lat, lon) {
-  return reverseGeocodeLocation(lat, lon);
-}
 
 function evaluateTrafficML(dt, capacity = 4200, freeSpeed = 90.0, weather = 'Clear') {
   const hour = dt.getHours();
@@ -131,130 +123,266 @@ app.get('/api/model/info', (req, res) => {
   });
 });
 
-// 3. Traffic Probe
-app.post('/api/traffic/probe', (req, res) => {
-  const { latitude, longitude } = req.body;
-  const geo = reverseGeocode(parseFloat(latitude) || 40.7580, parseFloat(longitude) || -73.9855);
-  const evalData = evaluateTrafficML(new Date(), geo.road_capacity, geo.free_flow_speed);
+// 2b. Pan-India Live Location Autocomplete Search
+app.get('/api/geocode/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const limit = Math.min(10, Math.max(1, parseInt(String(req.query.limit || '6'), 10) || 6));
+    if (q.length < 2) {
+      return res.json({ results: [] });
+    }
+    const results = await searchIndiaLocations(q, limit);
+    res.json({ results });
+  } catch (err) {
+    console.warn('Geocode search error:', err.message);
+    res.json({ results: [] });
+  }
+});
 
-  res.json({
-    status: 'success',
-    ...geo,
-    current_estimated_vehicles: evalData.predicted_vehicle_count,
-    average_speed_kmh: evalData.predicted_speed_kmh,
-    traffic_density_veh_km: evalData.predicted_density_veh_km,
-    congestion_percentage: evalData.congestion_percentage,
-    congestion_level: evalData.congestion_level,
-    congestion_color: evalData.congestion_color,
-    data_source: 'Live Sensor & Hybrid ML Flow Calibration',
-    timestamp: new Date().toLocaleString()
-  });
+// 2c. Pan-India Live Public Places / POI Search
+app.get('/api/places/search', async (req, res) => {
+  try {
+    const query = String(req.query.q || '').trim();
+    const category = String(req.query.category || '').trim();
+    const near = String(req.query.near || '').trim();
+    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : null;
+    const lon = req.query.lon !== undefined && req.query.lon !== '' ? Number(req.query.lon) : null;
+    const radiusKm = Math.min(80, Math.max(2, parseFloat(String(req.query.radiusKm || '25')) || 25));
+    const limit = Math.min(20, Math.max(1, parseInt(String(req.query.limit || '12'), 10) || 12));
+
+    const payload = await searchIndiaPlaces({ query, category, near, lat, lon, radiusKm, limit });
+    res.json(payload);
+  } catch (err) {
+    console.error('Places search error:', err);
+    res.status(500).json({ error: 'Unable to search public places right now.' });
+  }
+});
+
+// 2d. Real-World Multi-Mode India Navigation Endpoint (Car / Two-Wheeler / Walking + Turn-by-Turn)
+app.post('/api/navigation/route', async (req, res) => {
+  try {
+    const {
+      start_location = '',
+      destination = '',
+      start_coords = null,
+      destination_coords = null,
+      mode = 'car'
+    } = req.body || {};
+
+    const sGeo = await geocodeLocationAsync(start_location, start_coords);
+    if (!sGeo) {
+      return res.status(404).json({
+        error: `Could not locate origin "${start_location}" in India. Please select a suggestion from the dropdown or include the district/state.`
+      });
+    }
+    if (sGeo.ambiguous) {
+      return res.status(409).json({
+        ambiguous: true,
+        field: 'start',
+        error: `Multiple places match "${start_location}". Please select the exact district and state.`,
+        candidates: sGeo.candidates
+      });
+    }
+
+    const dGeo = await geocodeLocationAsync(destination, destination_coords);
+    if (!dGeo) {
+      return res.status(404).json({
+        error: `Could not locate destination "${destination}" in India. Please select a suggestion from the dropdown or include the district/state.`
+      });
+    }
+    if (dGeo.ambiguous) {
+      return res.status(409).json({
+        ambiguous: true,
+        field: 'destination',
+        error: `Multiple places match "${destination}". Please select the exact district and state.`,
+        candidates: dGeo.candidates
+      });
+    }
+
+    const routes = await fetchLiveRoutes(sGeo, dGeo, mode);
+    if (!routes || routes.length === 0) {
+      return res.status(404).json({
+        error: `No real ${mode} road route is currently available between "${sGeo.name}" and "${dGeo.name}". Please try a different transport mode or nearby road location.`
+      });
+    }
+
+    const modeNote =
+      mode === 'motorcycle'
+        ? 'Two-wheeler routing uses the OpenStreetMap bike road graph; expressway/highway restrictions may differ for motorcycles.'
+        : mode === 'walking'
+        ? 'Walking directions use OpenStreetMap pedestrian paths and roads.'
+        : null;
+
+    res.json({
+      status: 'success',
+      transport_mode: mode,
+      mode_note: modeNote,
+      start_point: sGeo,
+      destination_point: dGeo,
+      routes
+    });
+  } catch (err) {
+    console.error('Navigation route error:', err);
+    res.status(500).json({ error: 'Unable to calculate route right now. Please try again.' });
+  }
+});
+
+// 3. Traffic Probe (Live All-India Reverse Geocoding)
+app.post('/api/traffic/probe', async (req, res) => {
+  try {
+    const { latitude, longitude } = req.body || {};
+    const lat = Number.isFinite(parseFloat(latitude)) ? parseFloat(latitude) : 12.9716;
+    const lon = Number.isFinite(parseFloat(longitude)) ? parseFloat(longitude) : 77.5946;
+    const geo = await reverseGeocodeLocationAsync(lat, lon);
+    const evalData = evaluateTrafficML(new Date(), geo.road_capacity, geo.free_flow_speed);
+
+    res.json({
+      status: 'success',
+      ...geo,
+      current_estimated_vehicles: evalData.predicted_vehicle_count,
+      average_speed_kmh: evalData.predicted_speed_kmh,
+      traffic_density_veh_km: evalData.predicted_density_veh_km,
+      congestion_percentage: evalData.congestion_percentage,
+      congestion_level: evalData.congestion_level,
+      congestion_color: evalData.congestion_color,
+      data_source: 'OpenStreetMap Reverse Geocode & ML Flow Estimate',
+      timestamp: new Date().toLocaleString()
+    });
+  } catch (err) {
+    console.error('Probe route error:', err);
+    res.status(500).json({ error: 'Unable to probe this location right now.' });
+  }
 });
 
 // 4. Routes
 app.post('/api/traffic/routes', async (req, res) => {
-  const { start_location, destination } = req.body;
-  const sGeo = geocode(start_location || 'Bengaluru');
-  const dGeo = geocode(destination || 'Chikkaballapur');
-  const routes = await fetchLiveRoutes(sGeo, dGeo);
+  try {
+    const { start_location, destination, start_coords, destination_coords, mode = 'car' } = req.body || {};
+    const sGeo = await geocodeLocationAsync(start_location || 'Bengaluru', start_coords);
+    if (!sGeo) {
+      return res.status(404).json({
+        error: `Could not locate starting point "${start_location}". Please select a suggestion from the dropdown or add the district/state.`
+      });
+    }
+    if (sGeo.ambiguous) {
+      return res.status(409).json({ ambiguous: true, field: 'start', error: `Multiple matches for "${start_location}". Please select the exact place.`, candidates: sGeo.candidates });
+    }
 
-  res.json({
-    start_point: sGeo,
-    destination_point: dGeo,
-    routes
-  });
+    const dGeo = await geocodeLocationAsync(destination || 'Chikkaballapur', destination_coords);
+    if (!dGeo) {
+      return res.status(404).json({
+        error: `Could not locate destination "${destination}". Please select a suggestion from the dropdown or add the district/state.`
+      });
+    }
+    if (dGeo.ambiguous) {
+      return res.status(409).json({ ambiguous: true, field: 'destination', error: `Multiple matches for "${destination}". Please select the exact place.`, candidates: dGeo.candidates });
+    }
+
+    const routes = await fetchLiveRoutes(sGeo, dGeo, mode);
+    if (!routes || routes.length === 0) {
+      return res.status(404).json({ error: `No real road route found between "${sGeo.name}" and "${dGeo.name}".` });
+    }
+    res.json({
+      start_point: sGeo,
+      destination_point: dGeo,
+      routes
+    });
+  } catch (err) {
+    console.error('Routes error:', err);
+    res.status(500).json({ error: 'Unable to compute routes right now.' });
+  }
 });
 
-// 5. Predict (Main Feature)
+// 5. Predict (Main Feature — All-India Live Geocoding + Real OSRM Routes + ML)
 app.post('/api/predict', async (req, res) => {
-  const {
-    start_location = 'Bengaluru',
-    destination = 'Chikkaballapur',
-    prediction_date = new Date().toISOString().split('T')[0],
-    prediction_time = '08:30',
-    weather_condition = 'Clear'
-  } = req.body;
+  try {
+    const {
+      start_location = 'Bengaluru',
+      destination = 'Chikkaballapur',
+      start_coords = null,
+      destination_coords = null,
+      mode = 'car',
+      prediction_date = new Date().toISOString().split('T')[0],
+      prediction_time = '08:30',
+      weather_condition = 'Clear'
+    } = req.body || {};
 
-  const sGeo = geocode(start_location);
-  const dGeo = geocode(destination);
-
-  const [h, m] = prediction_time.split(':').map(Number);
-  const targetDt = new Date(prediction_date);
-  targetDt.setHours(h || 8, m || 30);
-
-  const rawRoutes = await fetchLiveRoutes(sGeo, dGeo);
-  const evaluatedRoutes = rawRoutes.map((r, idx) => {
-    const cap = idx === 0 ? 4500 : idx === 1 ? 3800 : 2800;
-    const freeSpeed = idx === 0 ? 90.0 : idx === 1 ? 75.0 : 60.0;
-    const evalData = evaluateTrafficML(targetDt, cap, freeSpeed, weather_condition);
-
-    const baselineDuration = Number(r.baseline_duration_minutes.toFixed(1));
-    const delayRatio = 1.0 + (evalData.congestion_percentage / 100.0) * 0.40;
-    const predDuration = Number((baselineDuration * delayRatio).toFixed(1));
-    const predSpeed = Number(((r.distance_km / (predDuration / 60.0))).toFixed(1));
-    const delay = Math.max(0, Number((predDuration - baselineDuration).toFixed(1)));
-
-    return {
-      route_id: r.route_id,
-      route_name: r.route_name,
-      route_type: r.route_type,
-      distance_km: r.distance_km,
-      baseline_duration_minutes: baselineDuration,
-      predicted_duration_minutes: predDuration,
-      predicted_speed_kmh: predSpeed,
-      delay_minutes: delay,
-      ...evalData,
-      coordinates: r.coordinates
-    };
-  });
-
-  // Guarantee at least 3 comparison routes
-  if (evaluatedRoutes.length < 3) {
-    const baseR = evaluatedRoutes[0];
-    if (evaluatedRoutes.length === 1) {
-      const dist2 = Number((baseR.distance_km * 1.12).toFixed(1));
-      const speed2 = Math.max(15, baseR.predicted_speed_kmh * 0.92);
-      const dur2 = Number(((dist2 / speed2) * 60).toFixed(1));
-      evaluatedRoutes.push({
-        ...baseR,
-        route_id: 'route_2',
-        route_name: 'Route 2: Outer Bypass Highway',
-        route_type: 'Express Bypass',
-        distance_km: dist2,
-        baseline_duration_minutes: Number((baseR.baseline_duration_minutes * 1.1).toFixed(1)),
-        predicted_duration_minutes: dur2,
-        delay_minutes: Math.max(0, Number((dur2 - baseR.baseline_duration_minutes * 1.1).toFixed(1))),
-        congestion_percentage: Math.min(95, Number((baseR.congestion_percentage * 0.88).toFixed(1))),
-        congestion_level: 'Moderate',
-        congestion_color: '#F59E0B',
-        coordinates: generateCurvedWaypoints(sGeo, dGeo, -0.025, 12)
+    const sGeo = await geocodeLocationAsync(start_location, start_coords);
+    if (!sGeo) {
+      return res.status(404).json({
+        error: `Could not locate starting point "${start_location}" in India. Please pick a place from the search dropdown or include the district/state (e.g., "Bengaluru, Karnataka").`
       });
     }
-    if (evaluatedRoutes.length === 2) {
-      const dist3 = Number((baseR.distance_km * 1.08).toFixed(1));
-      const speed3 = Math.max(12, baseR.predicted_speed_kmh * 0.78);
-      const dur3 = Number(((dist3 / speed3) * 60).toFixed(1));
-      evaluatedRoutes.push({
-        ...baseR,
-        route_id: 'route_3',
-        route_name: 'Route 3: Urban Arterial Corridor',
-        route_type: 'Arterial Corridor',
-        distance_km: dist3,
-        baseline_duration_minutes: Number((baseR.baseline_duration_minutes * 1.05).toFixed(1)),
-        predicted_duration_minutes: dur3,
-        delay_minutes: Math.max(0, Number((dur3 - baseR.baseline_duration_minutes * 1.05).toFixed(1))),
-        congestion_percentage: Math.min(98, Number((baseR.congestion_percentage * 1.15).toFixed(1))),
-        congestion_level: 'Heavy',
-        congestion_color: '#F97316',
-        coordinates: generateCurvedWaypoints(sGeo, dGeo, 0.035, 12)
+    if (sGeo.ambiguous) {
+      return res.status(409).json({
+        ambiguous: true,
+        field: 'start',
+        error: `Multiple places match "${start_location}". Please select the correct district and state.`,
+        candidates: sGeo.candidates
       });
     }
-  }
 
-  const bestRoute = [...evaluatedRoutes].sort((a, b) => a.congestion_percentage - b.congestion_percentage)[0];
-  evaluatedRoutes.forEach((r) => {
-    r.is_recommended = r.route_id === bestRoute.route_id;
-  });
+    const dGeo = await geocodeLocationAsync(destination, destination_coords);
+    if (!dGeo) {
+      return res.status(404).json({
+        error: `Could not locate destination "${destination}" in India. Please pick a place from the search dropdown or include the district/state (e.g., "Sabarimala, Kerala").`
+      });
+    }
+    if (dGeo.ambiguous) {
+      return res.status(409).json({
+        ambiguous: true,
+        field: 'destination',
+        error: `Multiple places match "${destination}". Please select the correct district and state.`,
+        candidates: dGeo.candidates
+      });
+    }
+
+    const [h, m] = String(prediction_time || '08:30').split(':').map(Number);
+    const targetDt = new Date(prediction_date);
+    targetDt.setHours(Number.isFinite(h) ? h : 8, Number.isFinite(m) ? m : 30);
+
+    const rawRoutes = await fetchLiveRoutes(sGeo, dGeo, mode);
+    if (!rawRoutes || rawRoutes.length === 0) {
+      return res.status(404).json({
+        error: `No real road route could be retrieved between "${sGeo.name}" and "${dGeo.name}" for ${mode} mode right now. Please try again shortly.`
+      });
+    }
+
+    const evaluatedRoutes = rawRoutes.map((r, idx) => {
+      const cap = idx === 0 ? 4500 : idx === 1 ? 3800 : 2800;
+      const freeSpeed = idx === 0 ? 90.0 : idx === 1 ? 75.0 : 60.0;
+      const evalData = evaluateTrafficML(targetDt, cap, freeSpeed, weather_condition);
+
+      const baselineDuration = Number(r.baseline_duration_minutes.toFixed(1));
+      const delayRatio = 1.0 + (evalData.congestion_percentage / 100.0) * 0.40;
+      const predDuration = Number((baselineDuration * delayRatio).toFixed(1));
+      const predSpeed = Number((r.distance_km / Math.max(0.05, predDuration / 60.0)).toFixed(1));
+      const delay = Math.max(0, Number((predDuration - baselineDuration).toFixed(1)));
+
+      return {
+        route_id: r.route_id,
+        route_name: r.route_name,
+        route_type: r.route_type,
+        distance_km: r.distance_km,
+        baseline_duration_minutes: baselineDuration,
+        predicted_duration_minutes: predDuration,
+        predicted_speed_kmh: predSpeed,
+        delay_minutes: delay,
+        highways: r.highways || [],
+        steps: r.steps || [],
+        is_fastest: Boolean(r.is_fastest),
+        is_shortest: Boolean(r.is_shortest),
+        transport_mode: r.transport_mode || mode,
+        routing_source: r.routing_source || 'osm_car_live',
+        ...evalData,
+        coordinates: r.coordinates
+      };
+    });
+
+    const bestRoute = [...evaluatedRoutes].sort((a, b) => a.congestion_percentage - b.congestion_percentage)[0];
+    evaluatedRoutes.forEach((r) => {
+      r.is_recommended = r.route_id === bestRoute.route_id;
+    });
 
   // 15-Day forecast
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -301,7 +429,11 @@ app.post('/api/predict', async (req, res) => {
         XGBoost: { r2: 0.9811 }
       }
     }
-  });
+    });
+  } catch (err) {
+    console.error('Predict route error:', err);
+    res.status(500).json({ error: 'Unable to generate prediction right now. Please try again.' });
+  }
 });
 
 // 6. 15-Day Forecast

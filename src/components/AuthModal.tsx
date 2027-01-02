@@ -36,8 +36,10 @@ export const AuthModal: React.FC = () => {
       } else {
         await loginWithEmail(email, password);
       }
-    } catch {
-      // Error handled by AuthContext
+    } catch (err: any) {
+      if (err?.message) {
+        setError(err.message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -45,11 +47,14 @@ export const AuthModal: React.FC = () => {
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setSuccessNotice(null);
     setIsSubmitting(true);
     try {
       await loginWithGoogle();
-    } catch {
-      // Error handled by AuthContext
+    } catch (err: any) {
+      if (err?.message) {
+        setError(err.message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -102,7 +107,7 @@ export const AuthModal: React.FC = () => {
           <div className="grid grid-cols-2 p-1 bg-navy-850 rounded-xl border border-slate-200 dark:border-slate-800 mb-6 gap-1">
             <button
               type="button"
-              onClick={() => { setIsRegister(false); setError(null); }}
+              onClick={() => { setIsRegister(false); setError(null); setSuccessNotice(null); }}
               className={`py-2 text-xs font-semibold rounded-lg transition-all ${
                 !isRegister
                   ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-glow-cyan'
@@ -113,7 +118,7 @@ export const AuthModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => { setIsRegister(true); setError(null); }}
+              onClick={() => { setIsRegister(true); setError(null); setSuccessNotice(null); }}
               className={`py-2 text-xs font-semibold rounded-lg transition-all ${
                 isRegister
                   ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-glow-cyan'
@@ -127,7 +132,7 @@ export const AuthModal: React.FC = () => {
 
         {/* Alerts */}
         {error && (
-          <div className="mb-5 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/50 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+          <div role="alert" className="mb-5 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-500/50 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 text-red-500 dark:text-red-400 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -170,9 +175,12 @@ export const AuthModal: React.FC = () => {
               <input
                 type="email"
                 required
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="analyst@traffic.ai"
+                placeholder="you@example.com"
                 className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700/80 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-600"
               />
             </div>
@@ -187,7 +195,7 @@ export const AuthModal: React.FC = () => {
                 {!isRegister && (
                   <button
                     type="button"
-                    onClick={() => { setIsForgot(true); setError(null); }}
+                    onClick={() => { setIsForgot(true); setError(null); setSuccessNotice(null); }}
                     className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400 hover:underline transition-colors"
                   >
                     Forgot password?
@@ -199,9 +207,10 @@ export const AuthModal: React.FC = () => {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
+                  minLength={isRegister ? 6 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={isRegister ? 'Minimum 6 characters' : '••••••••'}
                   className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700/80 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-600"
                 />
                 <button
@@ -213,6 +222,11 @@ export const AuthModal: React.FC = () => {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {isRegister && password.length > 0 && password.length < 6 && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                  Password must be at least 6 characters ({password.length}/6).
+                </p>
+              )}
             </div>
           )}
 
@@ -226,12 +240,18 @@ export const AuthModal: React.FC = () => {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
+                  minLength={6}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Re-enter password"
                   className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700/80 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-600"
                 />
               </div>
+              {confirmPassword.length > 0 && confirmPassword !== password && (
+                <p className="text-[10px] text-red-600 dark:text-red-400 mt-1">
+                  Passwords do not match.
+                </p>
+              )}
             </div>
           )}
 

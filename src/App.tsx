@@ -11,8 +11,9 @@ import { TrafficAnalyticsView } from './components/TrafficAnalyticsView';
 import { PredictionHistoryView } from './components/PredictionHistoryView';
 import { DownloadReportView } from './components/DownloadReportView';
 import { UserProfileView } from './components/UserProfileView';
+import { IndiaNavigatorView } from './components/IndiaNavigatorView';
 import { apiFetch } from './api';
-import { Activity, Layers, TrendingUp, GitCompare } from 'lucide-react';
+import { Activity, Layers, TrendingUp, GitCompare, Map as MapIcon } from 'lucide-react';
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
@@ -24,6 +25,7 @@ export const App: React.FC = () => {
   const [activeRoutes, setActiveRoutes] = useState<any[]>([]);
   const [activeQuery, setActiveQuery] = useState<{ start_location?: string; destination?: string } | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [prefillRoute, setPrefillRoute] = useState<{ start: string; dest: string } | null>(null);
 
   if (loading) {
     return (
@@ -100,17 +102,24 @@ export const App: React.FC = () => {
                 <div className="relative min-w-0">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 text-cyan-700 dark:text-cyan-400 font-mono text-[10px] sm:text-xs font-semibold uppercase tracking-wider mb-2">
                     <Activity className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                    <span className="truncate">Live Metropolitan Traffic Console</span>
+                    <span className="truncate">All-India Live Traffic &amp; Navigation Console</span>
                   </div>
                   <h2 className="text-lg sm:text-xl md:text-2xl font-extrabold text-slate-900 dark:text-slate-100 leading-snug tracking-tight">
-                    Interactive 3D World Traffic Map
+                    Interactive All-India 3D Traffic Map
                   </h2>
                   <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-                    Perspective-tilted map visualization with dynamic road coordinate tracking, live vehicle velocity telemetry, and congestion heat layers.
+                    Real-world OpenStreetMap map of all 28 states &amp; 8 Union Territories with road telemetry, GPS, public place search, and live turn-by-turn directions.
                   </p>
                 </div>
 
                 <div className="relative flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 shrink-0">
+                  <button
+                    onClick={() => setActiveTab('india_navigator')}
+                    className="w-full sm:w-auto justify-center bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-sm flex items-center gap-2 whitespace-nowrap active:scale-[0.98]"
+                  >
+                    <MapIcon className="w-4 h-4 shrink-0" />
+                    <span>Explore India Map</span>
+                  </button>
                   <button
                     onClick={() => setActiveTab('future_prediction')}
                     className="w-full sm:w-auto justify-center bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-glow-cyan flex items-center gap-2 whitespace-nowrap active:scale-[0.98]"
@@ -128,7 +137,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* 3D Tilted Interactive World Map */}
+              {/* 3D Tilted Interactive All-India Map */}
               <InteractiveMap
                 onLocationSelect={(data) => setSelectedLocationData(data)}
                 activeRoutes={activeRoutes}
@@ -136,6 +145,11 @@ export const App: React.FC = () => {
                 destinationLabel={activeQuery?.destination}
                 selectedRouteId={selectedRouteId}
                 onSelectRoute={setSelectedRouteId}
+                onClearRoutes={() => {
+                  setActiveRoutes([]);
+                  setActiveQuery(null);
+                  setSelectedRouteId(null);
+                }}
                 heightClass="h-[440px] sm:h-[520px] lg:h-[560px]"
               />
 
@@ -143,6 +157,18 @@ export const App: React.FC = () => {
               <CurrentTrafficView
                 selectedLocationData={selectedLocationData}
                 onProbeLocation={handleProbeLocation}
+              />
+            </div>
+          )}
+
+          {/* View 1b: Full Real-World India Map & Turn-by-Turn Navigator */}
+          {activeTab === 'india_navigator' && (
+            <div className="animate-fade-up">
+              <IndiaNavigatorView
+                onPredictWithRoute={(start, dest) => {
+                  setPrefillRoute({ start, dest });
+                  setActiveTab('future_prediction');
+                }}
               />
             </div>
           )}
@@ -164,7 +190,11 @@ export const App: React.FC = () => {
           {/* View 3: Future Traffic Prediction */}
           {activeTab === 'future_prediction' && (
             <div className="space-y-4 sm:space-y-6 animate-fade-up">
-              <FuturePredictionView onPredictionComplete={handlePredictionComplete} />
+              <FuturePredictionView
+                onPredictionComplete={handlePredictionComplete}
+                initialStart={prefillRoute?.start}
+                initialDest={prefillRoute?.dest}
+              />
               {activeRoutes.length > 0 && (
                 <div className="ui-card rounded-2xl p-4 sm:p-5 space-y-3">
                   <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
@@ -176,6 +206,11 @@ export const App: React.FC = () => {
                     destinationLabel={activeQuery?.destination}
                     selectedRouteId={selectedRouteId}
                     onSelectRoute={setSelectedRouteId}
+                    onClearRoutes={() => {
+                      setActiveRoutes([]);
+                      setActiveQuery(null);
+                      setSelectedRouteId(null);
+                    }}
                     showCorridors={false}
                     heightClass="h-[400px] sm:h-[480px]"
                   />

@@ -48,6 +48,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const isRegisteringRef = React.useRef<boolean>(false);
 
   useEffect(() => {
     let mounted = true;
@@ -64,24 +65,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
-        try {
-          const userDocRef = doc(db, 'users', currentUser.uid);
-          const snap = await getDoc(userDocRef);
-          if (snap.exists()) {
-            setUserProfile(snap.data() as UserProfile);
-          } else {
-            const newProfile: UserProfile = {
-              userId: currentUser.uid,
-              fullName: currentUser.displayName || currentUser.email?.split('@')[0] || 'Traffic Analyst',
-              email: currentUser.email || '',
-              registrationDate: new Date().toISOString(),
-              createdAt: new Date().toISOString()
-            };
-            await setDoc(userDocRef, newProfile);
-            setUserProfile(newProfile);
+        // Avoid racing with registerWithEmail creating the initial Firestore profile doc
+        if (!isRegisteringRef.current) {
+          try {
+            const userDocRef = doc(db, 'users', currentUser.uid);
+            const snap = await getDoc(userDocRef);
+            if (snap.exists()) {
+              setUserProfile(snap.data() as UserProfile);
+            } else {
+              const safeEmail = (currentUser.email || '').trim().toLowerCase();
+              const safeName = (currentUser.displayName || safeEmail.split('@')[0] || 'Traffic Analyst')
+                .trim()
+                .slice(0, 100);
+              const nowIso = new Date().toISOString();
+              const newProfile: UserProfile = {
+                userId: currentUser.uid,
+                fullName: safeName,
+                email: safeEmail,
+                registrationDate: nowIso,
+                createdAt: nowIso
+              };
+              await setDoc(userDocRef, newProfile);
+              setUserProfile(newProfile);
+            }
+          } catch (err) {
+            console.warn('Profile fetch note:', err);
           }
-        } catch (err) {
-          console.warn('Profile fetch note:', err);
         }
       } else {
         setUserProfile(null);
@@ -95,40 +104,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  const failAuth = (msg: string): never => {
+    setError(msg);
+    throw new Error(msg);
+  };
+
   const registerWithEmail = async (fullName: string, email: string, pass: string, confirmPass: string) => {
     setError(null);
-    if (!fullName.trim()) {
-      throw new Error('Please enter your full name.');
+    const cleanName = fullName.trim().slice(0, 100);
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanName) {
+      failAuth('Please enter your full name.');
     }
-    if (!email.trim() || !email.includes('@')) {
-      throw new Error('Please provide a valid email address.');
+    if (!cleanEmail || !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(cleanEmail)) {
+      failAuth('Please provide a valid email address (e.g. name@example.com).');
     }
     if (pass.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
+      failAuth('Password must be at least 6 characters.');
     }
     if (pass !== confirmPass) {
-      throw new Error('Passwords do not match.');
+      failAuth('Passwords do not match. Please re-enter both passwords identically.');
     }
 
+    isRegisteringRef.current = true;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      await updateProfile(cred.user, { displayName: fullName });
-      
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
+      try {
+        await updateProfile(cred.user, { displayName: cleanName });
+      } catch (profileErr) {
+        console.warn('Display name update note:', profileErr);
+      }
+
+      const authEmail = (cred.user.email || cleanEmail).trim().toLowerCase();
+      const nowIso = new Date().toISOString();
+      const userDocRef = doc(db, 'users', cred.user.uid);
       const newProfile: UserProfile = {
         userId: cred.user.uid,
-        fullName: fullName.trim(),
-        email: email.trim(),
-        registrationDate: new Date().toISOString(),
-        createdAt: new Date().toISOString()
+        fullName: cleanName,
+        email: authEmail,
+        registrationDate: nowIso,
+        createdAt: nowIso
       };
-      
-      const userDocRef = doc(db, 'users', cred.user.uid);
-      await setDoc(userDocRef, newProfile);
-      setUserProfile(newProfile);
+
+      try {
+        const snap = await getDoc(userDocRef);
+        if (snap.exists()) {
+          const existing = snap.data() as UserProfile;
+          const updated: UserProfile = {
+            ...existing,
+            fullName: cleanName,
+            updatedAt: nowIso
+          };
+          await setDoc(userDocRef, updated);
+          setUserProfile(updated);
+        } else {
+          await setDoc(userDocRef, newProfile);
+          setUserProfile(newProfile);
+        }
+      } catch (dbErr) {
+        // Keep the user signed in cleanly even if Firestore profile sync retries later
+        console.warn('Firestore profile create note:', dbErr);
+        setUserProfile(newProfile);
+      }
     } catch (err: any) {
-      let msg = err.message || 'Registration failed.';
+      let msg = err.message || 'Registration failed. Please try again.';
       if (err.code === 'auth/email-already-in-use') {
-        msg = 'An account with this email already exists.';
+        msg = 'An account with this email already exists. Please switch to Login or reset your password.';
       } else if (err.code === 'auth/invalid-email') {
         msg = 'Invalid email address format.';
       } else if (err.code === 'auth/weak-password') {
@@ -136,33 +178,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (err.code === 'auth/unauthorized-domain') {
         msg = formatUnauthorizedDomainMessage();
       } else if (err.code === 'auth/network-request-failed') {
-        msg = 'Network connection error: Unable to reach Firebase Auth. Please verify your connection or use Google Sign-In.';
+        msg = 'Network connection error: Unable to reach Firebase Auth. Please check your internet connection and try again.';
       } else if (err.code === 'auth/operation-not-allowed') {
-        msg = 'Email/password sign-in is initializing. Please try again or use Google Sign-In.';
+        msg = 'Email/password sign-up is currently disabled in Firebase Console. Please enable Email/Password provider or use Google Sign-In.';
+      } else if (err.code === 'auth/too-many-requests') {
+        msg = 'Too many attempts. Please wait a minute and try again.';
       }
-      setError(msg);
-      throw new Error(msg);
+      failAuth(msg);
+    } finally {
+      isRegisteringRef.current = false;
     }
   };
 
   const loginWithEmail = async (email: string, pass: string) => {
     setError(null);
-    if (!email.trim() || !pass) {
-      throw new Error('Please enter both email and password.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !pass) {
+      failAuth('Please enter both email address and password.');
     }
     try {
-      await signInWithEmailAndPassword(auth, email, pass);
+      await signInWithEmailAndPassword(auth, cleanEmail, pass);
     } catch (err: any) {
       let msg = 'Incorrect email address or password.';
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        msg = 'Invalid email or password. Please verify your credentials.';
+        msg = 'Invalid email or password. Please verify your credentials or click "Register" to create an account.';
+      } else if (err.code === 'auth/invalid-email') {
+        msg = 'Invalid email address format.';
       } else if (err.code === 'auth/unauthorized-domain') {
         msg = formatUnauthorizedDomainMessage();
       } else if (err.code === 'auth/too-many-requests') {
         msg = 'Too many failed login attempts. Please try again later or reset password.';
+      } else if (err.code === 'auth/network-request-failed') {
+        msg = 'Network error: Unable to reach Firebase Auth. Check your connection and retry.';
       }
-      setError(msg);
-      throw new Error(msg);
+      failAuth(msg);
     }
   };
 
@@ -173,12 +222,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const userDocRef = doc(db, 'users', cred.user.uid);
       const snap = await getDoc(userDocRef);
       if (!snap.exists()) {
+        const nowIso = new Date().toISOString();
         const newProfile: UserProfile = {
           userId: cred.user.uid,
-          fullName: cred.user.displayName || 'Traffic Analyst',
-          email: cred.user.email || '',
-          registrationDate: new Date().toISOString(),
-          createdAt: new Date().toISOString()
+          fullName: (cred.user.displayName || 'Traffic Analyst').trim().slice(0, 100),
+          email: (cred.user.email || '').trim().toLowerCase(),
+          registrationDate: nowIso,
+          createdAt: nowIso
         };
         await setDoc(userDocRef, newProfile);
         setUserProfile(newProfile);
@@ -199,33 +249,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             redirectErr?.code === 'auth/unauthorized-domain'
               ? formatUnauthorizedDomainMessage()
               : redirectErr?.message || 'Google sign-in redirect failed.';
-          setError(redirectMsg);
-          throw new Error(redirectMsg);
+          failAuth(redirectMsg);
         }
       }
       const msg =
         err.code === 'auth/unauthorized-domain'
           ? formatUnauthorizedDomainMessage()
           : err.message || 'Google sign in failed.';
-      setError(msg);
-      throw new Error(msg);
+      failAuth(msg);
     }
   };
 
   const resetPassword = async (email: string) => {
     setError(null);
-    if (!email.trim() || !email.includes('@')) {
-      throw new Error('Please enter a valid email to receive reset instructions.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      failAuth('Please enter a valid email address to receive reset instructions.');
     }
     try {
-      await sendPasswordResetEmail(auth, email);
+      await sendPasswordResetEmail(auth, cleanEmail);
     } catch (err: any) {
       const msg =
         err.code === 'auth/unauthorized-domain'
           ? formatUnauthorizedDomainMessage()
           : err.message || 'Failed to send password reset email.';
-      setError(msg);
-      throw new Error(msg);
+      failAuth(msg);
     }
   };
 

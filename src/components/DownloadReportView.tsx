@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase';
 import { apiFetch } from '../api';
+import { LocationAutocomplete } from './LocationAutocomplete';
 import { collection, addDoc, query, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
 import { FileDown, FileText, Download, CheckCircle2, AlertTriangle, Table, Trash2 } from 'lucide-react';
 import jsPDF from 'jspdf';
@@ -220,20 +221,18 @@ export const DownloadReportView: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Starting Point</label>
-            <input
-              type="text"
+            <LocationAutocomplete
               value={startLoc}
-              onChange={(e) => setStartLoc(e.target.value)}
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
+              onChange={setStartLoc}
+              placeholder="Any city or place in India"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Destination</label>
-            <input
-              type="text"
+            <LocationAutocomplete
               value={destLoc}
-              onChange={(e) => setDestLoc(e.target.value)}
-              className="w-full bg-navy-850 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
+              onChange={setDestLoc}
+              placeholder="Any city or place in India"
             />
           </div>
           <div>
